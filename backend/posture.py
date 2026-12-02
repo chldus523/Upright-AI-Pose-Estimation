@@ -39,13 +39,13 @@ SIDE_VIEW_SCORE_MARGIN = 1.5
 TRACKING_SCORE_STEP = 8
 TRACKING_SCORE_FHP_BONUS = 12
 TOTAL_SCORE_WEIGHTS = {"neck": 0.4, "shoulder": 0.3, "trunk": 0.3}
-PENALTY_STRENGTH = {"neck": 0.9, "shoulder": 1.0, "trunk": 1.0}
+NECK_PENALTY_STRENGTH = 0.9
 SMOOTHING_ALPHA = 0.55
 ROLLING_WINDOW_SIZE = 5
 _IMAGE_LANDMARKER_LOCK = threading.Lock()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Point:
     x: int
     y: int
@@ -53,7 +53,7 @@ class Point:
     visibility: float
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PostureMetrics:
     view_mode: str
     mode_source: str
@@ -97,15 +97,28 @@ class MetricSmoother:
         self._windows: Dict[str, Deque[float]] = {}
 
     def smooth(self, key: str, value: Optional[float]) -> Optional[float]:
-        if value is None:
-            return self._ema.get(key)
         with self._lock:
-            previous = self._ema.get(key)
-            ema_value = value if previous is None else (self.alpha * value) + ((1.0 - self.alpha) * previous)
-            self._ema[key] = ema_value
-            window = self._windows.setdefault(key, deque(maxlen=self.window_size))
-            window.append(ema_value)
-            return sum(window) / len(window)
+            return self._smooth(key, value)
+
+    def smooth_frame(
+        self,
+        measurements: Iterable[Tuple[str, Optional[float]]],
+    ) -> Tuple[Optional[float], ...]:
+        with self._lock:
+            return tuple(self._smooth(key, value) for key, value in measurements)
+
+    def _smooth(self, key: str, value: Optional[float]) -> Optional[float]:
+        previous = self._ema.get(key)
+        if value is None:
+            return previous
+
+        ema_value = value if previous is None else (self.alpha * value) + ((1.0 - self.alpha) * previous)
+        self._ema[key] = ema_value
+        window = self._windows.get(key)
+        if window is None:
+            window = self._windows[key] = deque(maxlen=self.window_size)
+        window.append(ema_value)
+        return sum(window) / len(window)
 
     def reset(self) -> None:
         with self._lock:
@@ -217,40 +230,42 @@ def horizontal_angle_degrees(start: Point, end: Point) -> Optional[float]:
 
 
 def pick_reference_side(points: Dict[str, Point]) -> Optional[str]:
-    left_visibility = sum(
-        points[f"left_{name}"].visibility for name in ("ear", "shoulder", "elbow", "wrist")
+    left = (
+        points["left_ear"].visibility,
+        points["left_shoulder"].visibility,
+        points["left_elbow"].visibility,
+        points["left_wrist"].visibility,
     )
-    right_visibility = sum(
-        points[f"right_{name}"].visibility for name in ("ear", "shoulder", "elbow", "wrist")
+    right = (
+        points["right_ear"].visibility,
+        points["right_shoulder"].visibility,
+        points["right_elbow"].visibility,
+        points["right_wrist"].visibility,
     )
-
-    best_side = "left" if left_visibility >= right_visibility else "right"
-    if all(
-        points[f"{best_side}_{name}"].visibility < VISIBILITY_THRESHOLD
-        for name in ("ear", "shoulder", "elbow", "wrist")
-    ):
-        return None
-    return best_side
+    best_side, visibility = ("left", left) if sum(left) >= sum(right) else ("right", right)
+    return None if all(value < VISIBILITY_THRESHOLD for value in visibility) else best_side
 
 
 def detect_view_mode(points: Dict[str, Point], reference_side: Optional[str]) -> Tuple[str, float]:
-    left_side_visibility = sum(
-        points[f"left_{name}"].visibility for name in ("ear", "shoulder", "hip")
-    )
-    right_side_visibility = sum(
-        points[f"right_{name}"].visibility for name in ("ear", "shoulder", "hip")
-    )
-    frontal_score = sum(
-        min(points[f"left_{name}"].visibility, points[f"right_{name}"].visibility)
-        for name in ("ear", "shoulder", "hip")
-    )
-    side_score = abs(left_side_visibility - right_side_visibility)
     if reference_side is None:
         return "front", 0.5
-    opposite_side = "right" if reference_side == "left" else "left"
-    opposite_ear_hidden = points[f"{opposite_side}_ear"].visibility < VISIBILITY_THRESHOLD
+
+    left = (
+        points["left_ear"].visibility,
+        points["left_shoulder"].visibility,
+        points["left_hip"].visibility,
+    )
+    right = (
+        points["right_ear"].visibility,
+        points["right_shoulder"].visibility,
+        points["right_hip"].visibility,
+    )
+    side_score = abs(sum(left) - sum(right))
+    opposite_ear = right[0] if reference_side == "left" else left[0]
+    opposite_ear_hidden = opposite_ear < VISIBILITY_THRESHOLD
     if side_score >= SIDE_VIEW_SCORE_MARGIN and opposite_ear_hidden:
         return "side", min(1.0, side_score / 3.0)
+    frontal_score = sum(map(min, left, right))
     if frontal_score >= 2.0:
         return "front", min(1.0, frontal_score / 3.0)
     return ("side", min(1.0, side_score / 3.0)) if side_score > frontal_score else ("front", min(1.0, frontal_score / 3.0))
@@ -519,6 +534,8 @@ def compute_metrics(
     frame_height: int,
     landmark_indexes: Dict[str, int],
     preferred_mode: str = "auto",
+    *,
+    smoother: Optional[MetricSmoother] = _METRIC_SMOOTHER,
 ) -> Optional[PostureMetrics]:
     if not pose_landmarks:
         return None
@@ -563,8 +580,6 @@ def compute_metrics(
 
     shoulder_tilt_deg = symmetric_angle(line_tilt_degrees(points["left_shoulder"], points["right_shoulder"])) or 0.0
 
-    upper_body_tilt_deg = symmetric_angle(vertical_deviation_degrees(hip_mid, shoulder_mid))
-
     cva_proxy_deg = None
     neck_angle_deg = None
     ear_shoulder_distance_px = None
@@ -572,7 +587,6 @@ def compute_metrics(
     head_forward_offset_z = None
     forward_ratio = None
     side_head_forward_ratio = None
-    turtle_neck = False
     ear_tilt_deg = symmetric_angle(line_tilt_degrees(points["left_ear"], points["right_ear"])) or 0.0
     mouth_tilt_deg = symmetric_angle(line_tilt_degrees(points["mouth_left"], points["mouth_right"])) or 0.0
     elbow_tilt_deg = symmetric_angle(line_tilt_degrees(points["left_elbow"], points["right_elbow"])) or 0.0
@@ -582,10 +596,11 @@ def compute_metrics(
     asymmetry_detected = asymmetry_deg >= SHOULDER_WARNING_THRESHOLD
 
     if view_mode == "front":
+        shoulder_width = distance(points["left_shoulder"], points["right_shoulder"])
+        upper_body_tilt_deg = symmetric_angle(vertical_deviation_degrees(hip_mid, shoulder_mid))
         cva_candidates = []
         ratio_candidates = []
         distance_candidates = []
-        shoulder_width = distance(points["left_shoulder"], points["right_shoulder"])
         for side in ("left", "right"):
             ear_point = points[f"{side}_ear"]
             shoulder_point = points[f"{side}_shoulder"]
@@ -650,6 +665,8 @@ def compute_metrics(
             asymmetry_detected = asymmetry_deg >= SHOULDER_WARNING_THRESHOLD
             head_forward_offset_z = ear_point.z - shoulder_point.z
             forward_ratio = side_head_forward_ratio
+        else:
+            upper_body_tilt_deg = symmetric_angle(vertical_deviation_degrees(hip_mid, shoulder_mid))
         required_names = (
             f"{reference_side}_ear",
             f"{reference_side}_shoulder",
@@ -664,12 +681,24 @@ def compute_metrics(
     if forward_head_measurement_ok:
         tracking_score = min(100, tracking_score + TRACKING_SCORE_FHP_BONUS)
 
-    neck_angle_deg = _METRIC_SMOOTHER.smooth("neck_angle_deg", neck_angle_deg)
-    shoulder_tilt_deg = _METRIC_SMOOTHER.smooth("shoulder_tilt_deg", shoulder_tilt_deg) or 0.0
-    upper_body_tilt_deg = _METRIC_SMOOTHER.smooth("upper_body_tilt_deg", upper_body_tilt_deg)
-    asymmetry_deg = _METRIC_SMOOTHER.smooth("asymmetry_deg", asymmetry_deg) or 0.0
-    head_forward_offset_z = _METRIC_SMOOTHER.smooth("head_forward_z", head_forward_offset_z)
-    forward_ratio = _METRIC_SMOOTHER.smooth("forward_ratio", forward_ratio)
+    if smoother is not None:
+        (
+            neck_angle_deg,
+            shoulder_tilt_deg,
+            upper_body_tilt_deg,
+            asymmetry_deg,
+            head_forward_offset_z,
+            forward_ratio,
+        ) = smoother.smooth_frame((
+            ("neck_angle_deg", neck_angle_deg),
+            ("shoulder_tilt_deg", shoulder_tilt_deg),
+            ("upper_body_tilt_deg", upper_body_tilt_deg),
+            ("asymmetry_deg", asymmetry_deg),
+            ("head_forward_z", head_forward_offset_z),
+            ("forward_ratio", forward_ratio),
+        ))
+        shoulder_tilt_deg = shoulder_tilt_deg or 0.0
+        asymmetry_deg = asymmetry_deg or 0.0
 
     head_forward_z_status = classify_head_forward_z(head_forward_offset_z)
     forward_ratio_status = classify_forward_ratio(forward_ratio)
@@ -701,21 +730,19 @@ def compute_metrics(
     elif z_bad or ratio_bad:
         head_forward_penalty += 6
     neck_score = clamp_score(neck_base_score - head_forward_penalty)
-    neck_score = soften_penalty(neck_score, PENALTY_STRENGTH["neck"])
+    neck_score = soften_penalty(neck_score, NECK_PENALTY_STRENGTH)
     shoulder_score = score_inverse_threshold(
         shoulder_tilt_deg,
         SHOULDER_NORMAL_THRESHOLD,
         SHOULDER_WARNING_THRESHOLD,
         severe_step=3.0,
     )
-    shoulder_score = soften_penalty(shoulder_score, PENALTY_STRENGTH["shoulder"])
     trunk_score = score_inverse_threshold(
         upper_body_tilt_deg,
         TRUNK_NORMAL_THRESHOLD,
         TRUNK_WARNING_THRESHOLD,
         severe_step=2.5,
     )
-    trunk_score = soften_penalty(trunk_score, PENALTY_STRENGTH["trunk"])
     turtle_neck_score = neck_score if forward_head_measurement_ok else None
 
     total_score = int(
@@ -775,7 +802,7 @@ def compute_metrics(
     )
 
 
-def analyze_posture(frame) -> dict:
+def analyze_posture(frame, *, smoother: Optional[MetricSmoother] = None) -> dict:
     with _IMAGE_LANDMARKER_LOCK:
         results = detect_pose_image(_get_image_landmarker(), frame)
     pose_landmarks = results.pose_landmarks[0] if results.pose_landmarks else None
@@ -784,7 +811,7 @@ def analyze_posture(frame) -> dict:
         frame_width=frame.shape[1],
         frame_height=frame.shape[0],
         landmark_indexes=POSE_LANDMARKS,
-        preferred_mode="auto",
+        smoother=smoother,
     )
     if metrics is None:
         return {

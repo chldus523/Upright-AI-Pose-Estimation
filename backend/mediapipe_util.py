@@ -81,7 +81,11 @@ FONT_CANDIDATES = (
 
 
 def default_model_path() -> Path:
-    return PROJECT_ROOT / "model_assets" / "pose_landmarker_lite.task"
+    model_name = "pose_landmarker_lite.task"
+    backend_model = PROJECT_ROOT / "model_assets" / model_name
+    if backend_model.is_file():
+        return backend_model
+    return PROJECT_ROOT.parent / "model_assets" / model_name
 
 
 def default_cache_dir() -> Path:
