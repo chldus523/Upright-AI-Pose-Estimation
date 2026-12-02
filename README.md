@@ -52,8 +52,8 @@ FastAPI + Uvicorn (Backend · 127.0.0.1:8000)
 
 **데이터 흐름 요약**
 
-1. 웹캠 `<video>` 프레임을 Canvas로 캡처 → JPEG Blob 변환
-2. WebSocket으로 백엔드에 전송 (폴백: REST `/analyze`)
+1. 웹캠 `<video>` 프레임을 Canvas로 캡처하고 JPEG 데이터 URL로 인코딩
+2. WebSocket으로 백엔드에 전송하고, 연결이 끊기면 자동 재연결
 3. MediaPipe 추론 → 각도 계산 → 점수·피드백 JSON 반환
 4. UI 갱신: 점수 링, 이모지 상태 표정, 교정 피드백 패널, 이벤트 로그
 5. 세션 종료 시 localStorage에 자동 저장 → 리포트 페이지에서 시계열 차트로 시각화
@@ -116,8 +116,6 @@ upright/
 │   ├── mediapipe_util.py       # MediaPipe Pose Landmarker 초기화 · 추론
 │   ├── angle.py                # 목·어깨·상체 각도 계산 함수
 │   ├── main.py                 # OpenCV 단독 실행 진입점 (브라우저 없이 테스트)
-│   ├── model_assets/
-│   │   └── pose_landmarker_lite.task   # MediaPipe 모델 파일 (필수)
 │   └── requirements.txt
 │
 ├── frontend/
@@ -137,7 +135,8 @@ upright/
 │       ├── audio/alert.mp3     # 자세 경보음
 │       └── images/             # 자세 비교 이미지
 │
-├── model_assets/               # 저장소 루트 원본 모델 파일 (참고용)
+├── model_assets/
+│   └── pose_landmarker_lite.task   # MediaPipe 기본 모델
 ├── run.bat                     # Windows 원클릭 실행 스크립트
 └── .venv/                      # Python 가상환경
 ```
@@ -148,23 +147,10 @@ upright/
 
 ### 사전 확인 — 모델 파일 위치
 
-백엔드가 읽는 모델 파일 경로는 **`backend/model_assets/pose_landmarker_lite.task`** 입니다.  
-이 파일이 없으면 서버 시작 시 즉시 오류가 발생합니다.
+저장소에 포함된 `model_assets/pose_landmarker_lite.task` 파일을 기본으로 사용합니다.
+`backend/model_assets/pose_landmarker_lite.task` 파일이 있으면 그 파일을 우선 사용합니다.
 
-```bash
-# 파일 존재 여부 확인
-ls backend/model_assets/pose_landmarker_lite.task
-```
-
-파일이 없고 루트 `model_assets/`에만 있다면:
-
-```bash
-# macOS / Linux
-cp model_assets/pose_landmarker_lite.task backend/model_assets/
-
-# Windows (cmd)
-copy model_assets\pose_landmarker_lite.task backend\model_assets\
-```
+기존 가상환경에서 업데이트하는 경우, 아래 수동 설치 명령으로 `backend/requirements.txt`를 다시 설치하세요. Uvicorn의 WebSocket 의존성이 함께 설치됩니다.
 
 ---
 
@@ -253,7 +239,7 @@ cd /path/to/upright/frontend
 
 ### `POST /analyze`
 
-단일 프레임 자세 분석 (WebSocket 폴백용)
+단일 프레임 자세 분석
 
 **Request** — `multipart/form-data`
 
@@ -273,9 +259,9 @@ cd /path/to/upright/frontend
   "feedback_message": "자세가 안정적입니다. 현재 상태를 유지하세요.",
   "has_pose": true,
   "visibility_ok": true,
-  "tracking_score": 0.94,
+  "tracking_score": 94,
   "view_mode": "front",
-  "coordinates": { ... }
+  "coordinates": {"nose": [320, 110, -0.27]}
 }
 ```
 
@@ -285,8 +271,8 @@ cd /path/to/upright/frontend
 
 실시간 프레임 스트리밍 분석
 
-**Client → Server**: JPEG Blob (raw binary)  
-**Server → Client**: 위 `/analyze` Response와 동일한 JSON
+클라이언트는 JPEG 데이터 URL 또는 Base64 문자열을 `image` 필드에 담아 JSON 텍스트 메시지로 보냅니다.
+서버는 `/analyze`와 동일한 형식으로 응답합니다. 잘못된 이미지 메시지에는 `error` 필드를 반환하며 같은 연결에서 다음 프레임을 보낼 수 있습니다.
 
 ---
 
@@ -294,9 +280,9 @@ cd /path/to/upright/frontend
 
 | 상태 | 점수 구간 | 색상 | 동작 |
 |------|-----------|------|------|
-| 양호 (Good) | 80 – 100 | 초록 | 유지 안내 |
-| 주의 (Warning) | 65 – 79 | 노랑 | 경보음 · 교정 가이드 |
-| 위험 (Critical) | 0 – 64 | 빨강 | 반복 경보음 · 즉시 교정 요청 |
+| 양호 (Good) | 78 – 100 | 초록 | 유지 안내 |
+| 주의 (Warning) | 60 – 77 | 노랑 | 경보음 · 교정 가이드 |
+| 위험 (Critical) | 0 – 59 | 빨강 | 반복 경보음 · 즉시 교정 요청 |
 
 점수는 **목 정렬각 · 어깨 좌우 불균형 · 상체 전방 기울기**의 가중합으로 산출됩니다.  
 80점 전후 구간에 완화 보정이 적용되어 일상적인 착석 자세에서도 안정적인 점수 분포를 유지합니다.
@@ -349,15 +335,7 @@ netstat -ano | findstr :8000
 
 ### `pose_landmarker_lite.task` 파일 누락
 
-```bash
-# macOS
-mkdir -p backend/model_assets
-cp model_assets/pose_landmarker_lite.task backend/model_assets/
-
-# Windows
-mkdir backend\model_assets
-copy model_assets\pose_landmarker_lite.task backend\model_assets\
-```
+저장소 루트의 `model_assets/pose_landmarker_lite.task` 파일을 복원한 뒤 분석을 다시 시도하세요.
 
 ---
 

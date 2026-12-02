@@ -11,6 +11,7 @@
   var webcamEnabled = false;
   var backendReady = false;
   var analysisInFlight = false;
+  var analysisResponseTimer;
   var SESSION_LIMIT = 12;
   var SESSION_PERSIST_INTERVAL_MS = 60 * 1000;
   var EVENT_LIMIT = 16;
@@ -981,9 +982,14 @@
     }
   }
 
+  function finishAnalysisFrame() {
+    window.clearTimeout(analysisResponseTimer);
+    analysisInFlight = false;
+  }
+
   function closeAnalysisSocket() {
     socketReady = false;
-    analysisInFlight = false;
+    finishAnalysisFrame();
     if (analysisSocket) {
       try {
         analysisSocket.close();
@@ -1212,7 +1218,8 @@
 
   function runLiveSimulationTick() {
     var video = document.getElementById("webcam-preview");
-    if (!backendReady || !webcamEnabled || !video || analysisInFlight || !socketReady || !analysisSocket || analysisSocket.readyState !== WebSocket.OPEN) {
+    var socket = analysisSocket;
+    if (!backendReady || !webcamEnabled || !video || analysisInFlight || !socketReady || !socket || socket.readyState !== WebSocket.OPEN) {
       return;
     }
 
@@ -1221,9 +1228,18 @@
     var fh = video.videoWidth > 0 ? Math.round(video.videoHeight * (fw / video.videoWidth)) : 480;
     lastFrameDims = { w: fw, h: fh };
     captureVideoFrameDataUrl(video, 640).then(function (image) {
-      analysisSocket.send(JSON.stringify({ image: image }));
+      if (analysisSocket !== socket || socket.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      socket.send(JSON.stringify({ image: image }));
+      analysisResponseTimer = window.setTimeout(function () {
+        socket.close();
+      }, 10000);
     }).catch(function () {
-      analysisInFlight = false;
+      if (analysisSocket !== socket) {
+        return;
+      }
+      finishAnalysisFrame();
       $("#overlay-caption").text("웹캠 프레임 캡처에 실패했습니다");
     });
   }
@@ -1299,8 +1315,9 @@
 
     console.log("[WS] 분석 소켓 연결 시도 중...");
     try {
-      analysisSocket = createAnalysisWebSocket({
+      var socket = createAnalysisWebSocket({
         onOpen: function () {
+          if (analysisSocket !== socket) return;
           socketReady = true;
           setBackendState(true);
           hideConnectionBanner();
@@ -1308,7 +1325,8 @@
           $("#overlay-caption").text("실시간 분석 스트리밍이 연결되었습니다");
         },
         onMessage: function (payload) {
-          analysisInFlight = false;
+          if (analysisSocket !== socket) return;
+          finishAnalysisFrame();
           renderDashboard(payload);
           if (payload.has_pose && payload.coordinates && Object.keys(payload.coordinates).length > 0) {
             drawSkeleton(payload.coordinates, payload.status, lastFrameDims.w, lastFrameDims.h);
@@ -1318,25 +1336,36 @@
           appendSessionArtifacts(payload, "실시간 스트리밍 분석");
           $("#overlay-caption").text(payload.has_pose === false ? "상체 위치를 조정하면 좌표 추출과 점수 계산이 시작됩니다" : "백엔드 자세 분석 결과가 실시간으로 갱신되고 있습니다");
         },
-        onError: function () {
+        onError: function (code) {
+          if (analysisSocket !== socket) return;
+          finishAnalysisFrame();
+          if (code !== "websocket_connection_error") {
+            $("#overlay-caption").text("현재 프레임을 분석하지 못했습니다. 다음 프레임에서 다시 시도합니다.");
+            return;
+          }
           console.warn("[WS] 스트리밍 연결 에러");
-          analysisInFlight = false;
           socketReady = false;
           showConnectionBanner("warning", "⚠ 백엔드 서버와의 스트리밍 연결이 불안정합니다. 서버가 실행 중인지 확인하세요.");
           $("#overlay-caption").text("웹캠은 연결되었지만 실시간 분석 스트리밍 연결이 불안정합니다");
           $("#tracking-badge").removeClass("good-bg critical-bg").addClass("warning-bg").text("스트리밍 재연결 중");
         },
         onClose: function () {
+          if (analysisSocket !== socket) return;
           console.log("[WS] 소켓 연결 종료");
-          analysisInFlight = false;
+          analysisSocket = null;
+          finishAnalysisFrame();
           socketReady = false;
           if (webcamEnabled) {
+            $("#overlay-caption").text("실시간 분석 스트리밍에 다시 연결하고 있습니다");
             window.setTimeout(function () {
-              connectAnalysisSocket();
+              if (webcamEnabled && !analysisSocket) {
+                connectAnalysisSocket();
+              }
             }, 600);
           }
         }
       });
+      analysisSocket = socket;
     } catch (error) {
       console.error("[WS] 소켓 생성 실패:", error);
       socketReady = false;
@@ -2112,9 +2141,7 @@
     });
     window.addEventListener("beforeunload", function () {
       stopLiveSimulation();
-      if (analysisSocket && analysisSocket.readyState === WebSocket.OPEN) {
-        analysisSocket.close();
-      }
+      closeAnalysisSocket();
     });
   });
 })();
