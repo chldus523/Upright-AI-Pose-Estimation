@@ -7,6 +7,10 @@
 ![MediaPipe](https://img.shields.io/badge/MediaPipe-Pose_Landmarker-FF6F00?logo=google&logoColor=white)
 ![jQuery](https://img.shields.io/badge/jQuery-3.7.1-0769AD?logo=jquery&logoColor=white)
 
+## Dashboard Preview
+
+![Upright AI dashboard showing the webcam standby panel, posture score, and feedback](docs/images/dashboard.png)
+
 ---
 
 ## Table of Contents
