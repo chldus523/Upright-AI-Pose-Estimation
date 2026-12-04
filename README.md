@@ -34,35 +34,50 @@
 
 ## Architecture Overview
 
-```
-Browser (Frontend)
-  │
-  │  ① WebSocket (ws://127.0.0.1:8000/ws/analyze)
-  │     Sends JPEG frames at 240 ms intervals when ready
-  │
-  ▼
-FastAPI + Uvicorn (Backend · 127.0.0.1:8000)
-  │
-  ├─ MediaPipe Pose Landmarker
-  │     Detects 33 pose landmarks and uses the upper-body landmarks
-  │
-  ├─ angle.py
-  │     Calculates neck alignment, shoulder tilt, and upper-body tilt
-  │
-  └─ posture.py
-        Combines three weighted components into a posture score from 0 to 100
-        Classifies posture (Good / Warning / Critical) and generates feedback
+```mermaid
+flowchart TB
+    camera["Webcam"]
 
-  ② The JSON response updates the frontend
+    subgraph browser["Browser · HTML, CSS, JavaScript"]
+        capture["Canvas frame capture<br/>JPEG encoding"]
+        dashboard["Dashboard<br/>Skeleton overlay, score, feedback, audio alerts"]
+        storage[("Browser localStorage<br/>Session history, events, checklist")]
+        report["Report<br/>Chart.js posture trends"]
+        guide["Guide<br/>Posture media, checklist, reminders"]
+    end
+
+    subgraph backend["Local backend · FastAPI / Uvicorn · port 8000"]
+        ws["WebSocket /ws/analyze"]
+        rest["POST /analyze"]
+        health["GET /health"]
+        decode["OpenCV image decoding"]
+        pose["MediaPipe Pose Landmarker<br/>33 pose landmarks"]
+        model["pose_landmarker_lite.task"]
+        scoring["posture.py + angle.py<br/>Posture metrics, score, status, feedback"]
+
+        ws --> decode
+        rest --> decode
+        decode --> pose --> scoring
+        model --> pose
+    end
+
+    camera -->|Video stream| capture
+    capture -->|JPEG data URL| ws
+    capture -.->|Single JPEG upload via API helper| rest
+    dashboard -.->|Startup check| health
+    scoring -->|JSON with metrics, feedback, and coordinates| dashboard
+    dashboard -->|Save session history and events| storage
+    storage -->|Read session history| report
+    guide -->|Save checklist progress| storage
 ```
 
 **Data flow**
 
 1. Capture a webcam frame from the `<video>` element on a canvas and encode it as a JPEG data URL.
-2. Send the frame over WebSocket. The browser reconnects automatically if the connection drops.
+2. Send frames over WebSocket on a 240 ms capture timer when the connection is ready and no frame is awaiting a response. The browser reconnects automatically if the connection drops.
 3. Run MediaPipe inference, calculate angles, and return the score and feedback as JSON.
 4. Update the score ring, status emoji, feedback panel, and event log.
-5. Save the session to localStorage when it ends and display it on the Report page as a time-series chart.
+5. Save eligible analysis results and events to browser localStorage during coaching. The Report page reads the saved results and plots them as a time series.
 
 ---
 
@@ -307,7 +322,7 @@ The interface is in Korean. Button labels below are translated into English.
 2. Allow camera access when the browser prompts you.
 3. Check the live posture score, status emoji, and feedback.
 4. Review recent analyses and the event timeline in the session history panel.
-5. Click **Stop posture coaching** to save the session to localStorage.
+5. Click **Stop posture coaching** to stop the camera and live analysis. Saved results remain available on the Report page.
 
 ### Report (`report.html`)
 
