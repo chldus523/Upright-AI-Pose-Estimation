@@ -113,9 +113,12 @@
             <div class="scan-frame"></div>
             <div class="camera-chip">웹캠 연결 대기 중</div>
           </div>
+          <p id="baseline-status" aria-live="polite"></p>
+          <p id="coaching-status" aria-live="polite"></p>
           <div class="webcam-actions">
             <div class="btn-group">
               <button id="analyze-btn" class="btn btn-primary">자세 교정 시작</button>
+              <button id="calibrate-posture" class="btn btn-secondary" disabled>기준 자세 설정</button>
               <button id="stop-analysis-btn" class="btn btn-secondary">자세 교정 종료</button>
             </div>
             <div class="capture-meta">

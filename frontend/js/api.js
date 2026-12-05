@@ -57,11 +57,13 @@ function mapBackendPayload(payload) {
     status: normalizeBackendStatus(payload.status),
     total_score: Number(payload.total_score || 0),
     neck_angle: Number(payload.neck_angle_deg || 0),
-    shoulder_tilt: Number(payload.shoulder_tilt_deg || 0),
+    shoulder_tilt: payload.shoulder_measurement_ok === false ? null : Number(payload.shoulder_tilt_deg || 0),
     body_tilt: Number(payload.upper_body_tilt_deg || 0),
     feedback: payload.feedback_message || "",
     has_pose: payload.has_pose !== false,
     visibility_ok: Boolean(payload.visibility_ok),
+    measurement_ok: payload.measurement_ok !== false && payload.has_pose !== false && Boolean(payload.visibility_ok),
+    shoulder_measurement_ok: payload.shoulder_measurement_ok !== false,
     tracking_score: Number(payload.tracking_score || 0),
     view_mode: payload.view_mode || "unknown",
     coordinates: payload.coordinates || {}
@@ -83,7 +85,7 @@ function healthcheckBackend() {
   });
 }
 
-function captureVideoFrameBlob(video) {
+function captureVideoFrameBlob(video, maxWidth) {
   return new Promise(function (resolve, reject) {
     if (!video || !video.videoWidth || !video.videoHeight) {
       reject(new Error("video_not_ready"));
@@ -91,8 +93,9 @@ function captureVideoFrameBlob(video) {
     }
 
     var canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
+    var scale = maxWidth ? Math.min(1, maxWidth / video.videoWidth) : 1;
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
 
     var context = canvas.getContext("2d");
     if (!context) {
@@ -107,34 +110,7 @@ function captureVideoFrameBlob(video) {
         return;
       }
       resolve(blob);
-    }, "image/jpeg", 0.92);
-  });
-}
-
-function captureVideoFrameDataUrl(video, maxWidth) {
-  return new Promise(function (resolve, reject) {
-    if (!video || !video.videoWidth || !video.videoHeight) {
-      reject(new Error("video_not_ready"));
-      return;
-    }
-
-    var scale = 1;
-    if (maxWidth && video.videoWidth > maxWidth) {
-      scale = maxWidth / video.videoWidth;
-    }
-
-    var canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-
-    var context = canvas.getContext("2d");
-    if (!context) {
-      reject(new Error("canvas_context_unavailable"));
-      return;
-    }
-
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    resolve(canvas.toDataURL("image/jpeg", 0.68));
+    }, "image/jpeg", maxWidth ? 0.68 : 0.92);
   });
 }
 

@@ -62,7 +62,7 @@ flowchart TB
     end
 
     camera -->|Video stream| capture
-    capture -->|JPEG data URL| ws
+    capture -->|Binary JPEG| ws
     capture -.->|Single JPEG upload via API helper| rest
     dashboard -.->|Startup check| health
     scoring -->|JSON with metrics, feedback, and coordinates| dashboard
@@ -73,7 +73,7 @@ flowchart TB
 
 **Data flow**
 
-1. Capture a webcam frame from the `<video>` element on a canvas and encode it as a JPEG data URL.
+1. Capture a webcam frame from the `<video>` element on a canvas and encode it as a binary JPEG.
 2. Send frames over WebSocket on a 240 ms capture timer when the connection is ready and no frame is awaiting a response. The browser reconnects automatically if the connection drops.
 3. Run MediaPipe inference, calculate angles, and return the score and feedback as JSON.
 4. Update the score ring, status emoji, feedback panel, and event log.
@@ -296,7 +296,7 @@ The example translates the Korean feedback text into English.
 
 Analyzes frames from a live stream.
 
-The client sends a JSON text message with a JPEG data URL or a Base64 string in the `image` field. The server returns the same response format as `/analyze`. An invalid image returns an `error` field, and the client can send the next frame over the same connection.
+The dashboard sends binary JPEG frames. The endpoint also accepts legacy JSON text messages with a JPEG data URL or Base64 string in the `image` field. Each connection uses its own MediaPipe VIDEO tracker. Responses include the analysis fields from `/analyze` and server decode, inference, and scoring timings in `timings_ms`. The browser logs JPEG encoding and round-trip time to the developer console. An invalid image returns an `error` field, and the client can send the next frame over the same connection.
 
 ---
 
@@ -321,12 +321,13 @@ The interface is in Korean. Button labels below are translated into English.
 1. Click **Start posture coaching** and confirm in the webcam consent dialog.
 2. Allow camera access when the browser prompts you.
 3. Check the live posture score, status emoji, and feedback.
-4. Review recent analyses and the event timeline in the session history panel.
-5. Click **Stop posture coaching** to stop the camera and live analysis. Saved results remain available on the Report page.
+4. Select **Set posture baseline** and hold a well-framed upright posture for three seconds. The dashboard shows angle differences for the current camera view.
+5. Review recent analyses and the event timeline. Coaching audio begins after three seconds of sustained poor posture. Recovery requires two seconds within the recovery thresholds. Frames with insufficient tracking are excluded from alerts and report aggregation.
+6. Click **Stop posture coaching** to stop the camera and live analysis. Saved results remain available on the Report page.
 
 ### Report (`report.html`)
 
-- Filter the chart by today, the last five sessions, or all sessions.
+- Filter the chart and accumulated warning duration by today, the last five analysis records, or all retained records.
 - Toggle the score, neck, shoulder, and upper-body tilt series individually.
 - Hover over the chart to see values and the main issue at each point.
 

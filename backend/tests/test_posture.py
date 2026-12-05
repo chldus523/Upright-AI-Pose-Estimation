@@ -55,6 +55,25 @@ class PostureTests(unittest.TestCase):
         self.assertEqual(side.side_head_forward_ratio, 0.0)
         self.assertFalse(metrics(landmarks, mode="front").visibility_ok)
 
+    def test_out_of_frame_hip_invalidates_measurement(self):
+        landmarks = make_landmarks()
+        landmarks[POSE_LANDMARKS["left_hip"]].y = 1.2
+        result = build_api_result(metrics(landmarks, mode="front"))
+        self.assertTrue(result["has_pose"])
+        self.assertFalse(result["measurement_ok"])
+
+    def test_side_view_can_measure_without_both_shoulders(self):
+        result = build_api_result(metrics(make_landmarks(hidden_side="right")))
+        self.assertTrue(result["measurement_ok"])
+        self.assertFalse(result["shoulder_measurement_ok"])
+
+    def test_smoothing_resets_for_missing_measurement_and_view_change(self):
+        smoother = MetricSmoother()
+        smoother.smooth_frame((("neck", 40),), view=("front", None))
+        self.assertEqual(smoother.smooth_frame((("neck", None),), view=("front", None)), (None,))
+        self.assertEqual(smoother.smooth_frame((("neck", 70),), view=("front", None)), (70,))
+        self.assertEqual(smoother.smooth_frame((("neck", 20),), view=("side", "left")), (20,))
+
     def test_batch_smoothing_matches_single_measurement_updates(self):
         batch = MetricSmoother(alpha=0.5, window_size=2)
         single = MetricSmoother(alpha=0.5, window_size=2)
