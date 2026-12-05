@@ -12,7 +12,8 @@ from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSock
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 
-from posture import MetricSmoother, analyze_posture
+from mediapipe_util import create_pose_landmarker, default_model_path, detect_pose
+from posture import MetricSmoother, analyze_landmarks, analyze_posture
 
 logging.basicConfig(
     level=logging.INFO,
@@ -50,39 +51,27 @@ async def analyze_websocket(websocket: WebSocket):
     client = websocket.client
     logger.info("WS 연결됨: %s", client)
     frame_count = 0
+    landmarker = None
+    timestamp_ms = 0
 
     try:
         while True:
             event = await websocket.receive()
             if event["type"] == "websocket.disconnect":
                 break
-            raw_message = event.get("text")
-            if raw_message is None:
-                await websocket.send_json({"error": "invalid_json"})
-                continue
             try:
-                message = json.loads(raw_message)
-            except json.JSONDecodeError:
-                await websocket.send_json({"error": "invalid_json"})
-                continue
-            image_data = message.get("image") if isinstance(message, dict) else None
-            if image_data is None or image_data == "":
-                await websocket.send_json({"error": "empty_image_payload"})
-                continue
-            if not isinstance(image_data, str):
-                await websocket.send_json({"error": "invalid_image_payload"})
-                continue
-
-            try:
-                t0 = time.perf_counter()
-                result = await run_in_threadpool(analyze_stream_frame, image_data, smoother)
-                elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                image_data = event.get("bytes")
+                if image_data is None:
+                    image_data = read_legacy_message(event.get("text"))
+                if not image_data:
+                    raise ValueError("empty_image_payload")
+                if landmarker is None:
+                    landmarker = await run_in_threadpool(create_pose_landmarker, str(default_model_path()))
+                timestamp_ms = max(timestamp_ms + 1, time.monotonic_ns() // 1_000_000)
+                result = await run_in_threadpool(analyze_stream_frame, image_data, smoother, landmarker, timestamp_ms)
                 frame_count += 1
                 if frame_count % 20 == 1:
-                    logger.info(
-                        "WS 프레임 #%d: has_pose=%s score=%s (%dms)",
-                        frame_count, result.get("has_pose"), result.get("total_score"), elapsed_ms,
-                    )
+                    logger.info("WS frame %s: %s", frame_count, result["timings_ms"])
                 await websocket.send_json(result)
             except ValueError as exc:
                 logger.warning("WS 프레임 디코드 실패: %s", exc)
@@ -90,6 +79,8 @@ async def analyze_websocket(websocket: WebSocket):
     except WebSocketDisconnect:
         pass
     finally:
+        if landmarker is not None:
+            await run_in_threadpool(landmarker.close)
         logger.info("WS 연결 종료: %s (총 %d 프레임)", client, frame_count)
 
 
@@ -97,8 +88,34 @@ def analyze_upload(payload: bytes):
     return analyze_posture(decode_image_bytes(payload))
 
 
-def analyze_stream_frame(image_data: str, smoother: MetricSmoother):
-    return analyze_posture(decode_base64_image(image_data), smoother=smoother)
+def read_legacy_message(raw_message):
+    try:
+        message = json.loads(raw_message) if raw_message is not None else None
+    except json.JSONDecodeError:
+        raise ValueError("invalid_json") from None
+    if message is None:
+        raise ValueError("invalid_json")
+    image = message.get("image") if isinstance(message, dict) else None
+    if image is not None and not isinstance(image, str):
+        raise ValueError("invalid_image_payload")
+    return image
+
+
+def analyze_stream_frame(image_data, smoother, landmarker, timestamp_ms):
+    started = time.perf_counter()
+    frame = decode_frame(image_data) if isinstance(image_data, bytes) else decode_base64_image(image_data)
+    if frame is None:
+        raise ValueError("invalid_image_data")
+    decoded = time.perf_counter()
+    landmarks = detect_pose(landmarker, frame, timestamp_ms)
+    inferred = time.perf_counter()
+    result = analyze_landmarks(frame, landmarks, smoother)
+    result["timings_ms"] = {
+        "decode": round((decoded - started) * 1000, 2),
+        "inference": round((inferred - decoded) * 1000, 2),
+        "scoring": round((time.perf_counter() - inferred) * 1000, 2),
+    }
+    return result
 
 
 def decode_frame(payload: bytes):

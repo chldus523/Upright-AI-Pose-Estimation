@@ -86,6 +86,7 @@ class PostureMetrics:
     feedback_message: str
     visibility_ok: bool
     forward_head_measurement_ok: bool
+    shoulder_measurement_ok: bool
 
 
 class MetricSmoother:
@@ -95,6 +96,7 @@ class MetricSmoother:
         self._lock = threading.Lock()
         self._ema: Dict[str, Optional[float]] = {}
         self._windows: Dict[str, Deque[float]] = {}
+        self._view = None
 
     def smooth(self, key: str, value: Optional[float]) -> Optional[float]:
         with self._lock:
@@ -103,14 +105,22 @@ class MetricSmoother:
     def smooth_frame(
         self,
         measurements: Iterable[Tuple[str, Optional[float]]],
+        *,
+        view=None,
     ) -> Tuple[Optional[float], ...]:
         with self._lock:
+            if view != self._view:
+                self._ema.clear()
+                self._windows.clear()
+                self._view = view
             return tuple(self._smooth(key, value) for key, value in measurements)
 
     def _smooth(self, key: str, value: Optional[float]) -> Optional[float]:
         previous = self._ema.get(key)
         if value is None:
-            return previous
+            self._ema.pop(key, None)
+            self._windows.pop(key, None)
+            return None
 
         ema_value = value if previous is None else (self.alpha * value) + ((1.0 - self.alpha) * previous)
         self._ema[key] = ema_value
@@ -124,6 +134,7 @@ class MetricSmoother:
         with self._lock:
             self._ema.clear()
             self._windows.clear()
+            self._view = None
 
 
 _METRIC_SMOOTHER = MetricSmoother()
@@ -134,7 +145,8 @@ def to_point(landmark, width: int, height: int) -> Point:
         x=int(landmark.x * width),
         y=int(landmark.y * height),
         z=float(landmark.z),
-        visibility=float(getattr(landmark, "visibility", 0.0)),
+        visibility=float(getattr(landmark, "visibility", 0.0))
+        if 0 <= landmark.x <= 1 and 0 <= landmark.y <= 1 else 0.0,
     )
 
 
@@ -425,7 +437,7 @@ def build_feedback_message(
             feedback_parts.append("고개가 약간 앞으로 나와 있습니다. 턱을 살짝 당겨주세요.")
         else:
             feedback_parts.append("거북목 자세가 감지되었습니다. 턱을 당기고 귀가 어깨 바로 위에 오도록 정렬해주세요.")
-    if shoulder_status != "Good":
+    if shoulder_status in ("Warning", "Needs Correction"):
         if shoulder_status == "Warning":
             feedback_parts.append("어깨 균형이 흔들리고 있습니다. 양쪽 어깨 힘을 빼고 좌우 높이를 맞춰주세요.")
         else:
@@ -520,6 +532,8 @@ def build_api_result(metrics: PostureMetrics) -> dict:
         "total_score": int(metrics.total_score),
         "feedback_message": metrics.feedback_message,
         "visibility_ok": bool(metrics.visibility_ok),
+        "measurement_ok": metrics.visibility_ok and metrics.neck_angle_deg is not None and metrics.upper_body_tilt_deg is not None,
+        "shoulder_measurement_ok": metrics.shoulder_measurement_ok,
         "forward_head_measurement_ok": bool(metrics.forward_head_measurement_ok),
         "view_mode": metrics.view_mode,
         "mode_confidence": round(float(metrics.mode_confidence or 0.0), 3),
@@ -681,7 +695,13 @@ def compute_metrics(
     if forward_head_measurement_ok:
         tracking_score = min(100, tracking_score + TRACKING_SCORE_FHP_BONUS)
 
-    if smoother is not None:
+    shoulder_measurement_ok = all(
+        points[name].visibility >= VISIBILITY_THRESHOLD
+        for name in ("left_shoulder", "right_shoulder")
+    )
+    if smoother is not None and not visibility_ok:
+        smoother.reset()
+    if smoother is not None and visibility_ok:
         (
             neck_angle_deg,
             shoulder_tilt_deg,
@@ -691,12 +711,12 @@ def compute_metrics(
             forward_ratio,
         ) = smoother.smooth_frame((
             ("neck_angle_deg", neck_angle_deg),
-            ("shoulder_tilt_deg", shoulder_tilt_deg),
+            ("shoulder_tilt_deg", shoulder_tilt_deg if shoulder_measurement_ok else None),
             ("upper_body_tilt_deg", upper_body_tilt_deg),
             ("asymmetry_deg", asymmetry_deg),
             ("head_forward_z", head_forward_offset_z),
             ("forward_ratio", forward_ratio),
-        ))
+        ), view=(view_mode, reference_side if view_mode == "side" else None))
         shoulder_tilt_deg = shoulder_tilt_deg or 0.0
         asymmetry_deg = asymmetry_deg or 0.0
 
@@ -745,17 +765,15 @@ def compute_metrics(
     )
     turtle_neck_score = neck_score if forward_head_measurement_ok else None
 
-    total_score = int(
-        round(
-            neck_score * TOTAL_SCORE_WEIGHTS["neck"]
-            + shoulder_score * TOTAL_SCORE_WEIGHTS["shoulder"]
-            + trunk_score * TOTAL_SCORE_WEIGHTS["trunk"]
-        )
-    )
+    components = [(neck_score, TOTAL_SCORE_WEIGHTS["neck"]), (trunk_score, TOTAL_SCORE_WEIGHTS["trunk"])]
+    if shoulder_measurement_ok:
+        components.append((shoulder_score, TOTAL_SCORE_WEIGHTS["shoulder"]))
+    total_score = weighted_score(components)
     total_score = rebalance_high_end_score(total_score)
-    if tracking_score < 55:
-        total_score = min(total_score, 75)
-    shoulder_status = classify_metric(shoulder_tilt_deg, SHOULDER_NORMAL_THRESHOLD, SHOULDER_WARNING_THRESHOLD, higher_is_better=False)
+    shoulder_status = classify_metric(
+        shoulder_tilt_deg if shoulder_measurement_ok else None,
+        SHOULDER_NORMAL_THRESHOLD, SHOULDER_WARNING_THRESHOLD, higher_is_better=False,
+    )
     trunk_status = classify_metric(upper_body_tilt_deg, TRUNK_NORMAL_THRESHOLD, TRUNK_WARNING_THRESHOLD, higher_is_better=False)
     classification = classify_total_score(total_score)
     feedback_message = build_feedback_message(
@@ -799,12 +817,17 @@ def compute_metrics(
         feedback_message=feedback_message,
         visibility_ok=visibility_ok,
         forward_head_measurement_ok=forward_head_measurement_ok,
+        shoulder_measurement_ok=shoulder_measurement_ok,
     )
 
 
 def analyze_posture(frame, *, smoother: Optional[MetricSmoother] = None) -> dict:
     with _IMAGE_LANDMARKER_LOCK:
         results = detect_pose_image(_get_image_landmarker(), frame)
+    return analyze_landmarks(frame, results, smoother)
+
+
+def analyze_landmarks(frame, results, smoother):
     pose_landmarks = results.pose_landmarks[0] if results.pose_landmarks else None
     metrics = compute_metrics(
         pose_landmarks=pose_landmarks,
@@ -814,6 +837,8 @@ def analyze_posture(frame, *, smoother: Optional[MetricSmoother] = None) -> dict
         smoother=smoother,
     )
     if metrics is None:
+        if smoother is not None:
+            smoother.reset()
         return {
             "has_pose": False,
             "status": "Warning",
@@ -826,6 +851,8 @@ def analyze_posture(frame, *, smoother: Optional[MetricSmoother] = None) -> dict
             "total_score": 0,
             "feedback_message": "상체가 화면 안에 충분히 보이도록 카메라 각도와 거리를 조정해주세요.",
             "visibility_ok": False,
+            "measurement_ok": False,
+            "shoulder_measurement_ok": False,
             "forward_head_measurement_ok": False,
             "view_mode": "unknown",
             "mode_confidence": 0.0,
