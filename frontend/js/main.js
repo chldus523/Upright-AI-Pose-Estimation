@@ -1,8 +1,6 @@
 (function () {
   var $ = window.jQuery || window.$ || createDomLite();
   var postureAudioContext;
-  var lastScore = 0;
-  var scoreAnimations = {};
   var frameCaptureStarted;
   var frameSentAt;
   var frameCount = 0;
@@ -11,6 +9,9 @@
   var candidateSince;
   var lastMeasuredAt;
   var warningDurationMs = 0;
+  var alertsMuted = readStorage("upright-ai-alerts-muted", false) === true;
+  var liveSummary;
+  var previousIssue;
   var pendingAnalysis;
   var calibration;
   var personalBaseline = readStorage("upright-ai-baseline", {});
@@ -546,20 +547,6 @@
     $button.css("opacity", isLoading ? 0.7 : "");
   }
 
-  function getMetricHint(key, value) {
-    if (key === "neck") {
-      return value >= 45 ? "목 정렬이 안정적으로 유지되고 있습니다" : "턱을 살짝 당기고 화면 높이를 올려보세요";
-    }
-    if (key === "shoulder") {
-      return value <= 4 ? "어깨 좌우 균형이 안정적입니다" : "올라간 어깨 힘을 풀고 좌우 높이를 맞추세요";
-    }
-    return value <= 7 ? "상체 중심이 잘 유지되고 있습니다" : "상체가 앞으로 기울어져 있습니다. 등을 곧게 펴세요";
-  }
-
-  function getActionFeedback(data, status) {
-    return buildDetailedFeedback(data, status);
-  }
-
   function buildDetailedFeedback(data, status) {
     if (!data || data.has_pose === false) {
       return "상체가 카메라 안에 충분히 들어오지 않아 정밀 분석이 어렵습니다. 어깨와 얼굴이 모두 프레임 안에 보이도록 의자 위치와 카메라 각도를 먼저 조정한 뒤 다시 자세를 잡아주세요.";
@@ -677,80 +664,19 @@
     }
   }
 
-  function getMetricStatusClass(key, value) {
-    var v = parseFloat(value);
-    if (key === "neck") return v >= 45 ? "good" : v >= 40 ? "warning" : "critical";
-    if (key === "shoulder") return v <= 4 ? "good" : v <= 6.5 ? "warning" : "critical";
-    if (key === "body") return v <= 7 ? "good" : v <= 9 ? "warning" : "critical";
-    return "";
-  }
-
-  function createMetricCard(title, value, suffix, hint, statusKey) {
-    var sc = statusKey ? " metric-" + getMetricStatusClass(statusKey, value) : "";
+  function createMetricCard(title, value, suffix, hint) {
     return [
-      '<div class="metric-card' + sc + '">',
+      '<div class="metric-card">',
       "<h4>" + title + "</h4>",
       "<strong>" + value + suffix + "</strong>",
-      "<span>" + hint + "</span>",
+      hint ? "<span>" + hint + "</span>" : "",
       "</div>"
     ].join("");
   }
 
-  function buildCoachItems(data, status) {
-    var items = [
-      { label: "목 정렬", value: data.neck_angle + "°", hint: data.neck_angle >= 45 ? "시선 높이가 안정적입니다" : "모니터를 눈높이에 맞춰 목 부담을 줄이세요" },
-      { label: "어깨 균형", value: formatNumber(data.shoulder_tilt) + "°", hint: data.shoulder_tilt <= 4 ? "좌우 높이가 잘 유지됩니다" : "지배측 어깨를 내리고 긴장을 풀어주세요" },
-      { label: "상체 기울기", value: formatNumber(data.body_tilt) + "°", hint: data.body_tilt <= 7 ? "몸통 중심이 안정적입니다" : "등받이에 기대지 말고 몸통 중심을 세우세요" }
-    ];
-
-    if (data.shoulder_measurement_ok === false) items.splice(1, 1);
-
-    if (status === "Critical") {
-      items.push({ label: "즉시 교정 권장", value: "우선 조정", hint: "턱을 당기고 가슴을 펴며 착석 위치를 다시 맞추세요" });
-    }
-
-    return items.map(function (item) {
-      return [
-        '<div class="coach-item">',
-        "<div><strong>" + item.label + "</strong><span>" + item.hint + "</span></div>",
-        "<strong>" + item.value + "</strong>",
-        "</div>"
-      ].join("");
-    }).join("");
-  }
-
-  function animateNumber(selector, start, end, suffix) {
-    var range = end - start;
-    var duration = 650;
-    var startTime = null;
-    window.cancelAnimationFrame(scoreAnimations[selector]);
-
-    function step(timestamp) {
-      if (!startTime) {
-        startTime = timestamp;
-      }
-      var progress = Math.min((timestamp - startTime) / duration, 1);
-      var eased = 1 - Math.pow(1 - progress, 3);
-      var current = start + (range * eased);
-      $(selector).text(formatNumber(current) + (suffix || ""));
-      if (selector === "#score-value") {
-        updateScoreRing(current);
-      }
-      if (progress < 1) {
-        scoreAnimations[selector] = window.requestAnimationFrame(step);
-      } else {
-        $(selector).text(formatNumber(end) + (suffix || ""));
-        if (selector === "#score-value") {
-          updateScoreRing(end);
-        }
-      }
-    }
-
-    scoreAnimations[selector] = window.requestAnimationFrame(step);
-  }
-
   function playAlert() {
     var audioElement = document.getElementById("alert-audio");
+    if (alertsMuted) return;
     if (audioElement) {
       try {
         audioElement.pause();
@@ -771,7 +697,7 @@
   }
 
   function playToneFallback() {
-    if (!window.AudioContext && !window.webkitAudioContext) {
+    if (alertsMuted || (!window.AudioContext && !window.webkitAudioContext)) {
       return;
     }
     if (!postureAudioContext) {
@@ -790,16 +716,71 @@
     oscillator.stop(postureAudioContext.currentTime + 0.25);
   }
 
+  function updateMuteButton() {
+    $("#mute-alert-btn").attr("aria-pressed", String(alertsMuted))
+      .text(alertsMuted ? "경고음 켜기" : "경고음 끄기");
+  }
+
+  function startSessionSummary() {
+    liveSummary = { frames: 0, measuredMs: 0, warningMs: 0, issues: { neck: 0, shoulder: 0, body: 0 } };
+    previousIssue = null;
+    $("#session-summary").prop("hidden", true);
+  }
+
+  function recordSessionMeasurement(data, gap) {
+    if (!liveSummary) return;
+    liveSummary.frames += 1;
+    if (gap > 0 && gap <= MAX_MEASUREMENT_GAP_MS) {
+      liveSummary.measuredMs += gap;
+      if (coachStatus !== "Good") liveSummary.warningMs += gap;
+      if (previousIssue) liveSummary.issues[previousIssue] += gap;
+    }
+    var deviations = {
+      neck: (46 - data.neck_angle) / 7,
+      shoulder: data.shoulder_measurement_ok === false ? 0 : (data.shoulder_tilt - 4) / 3,
+      body: (data.body_tilt - 5.5) / 3
+    };
+    previousIssue = Object.keys(deviations).reduce(function (worst, key) {
+      return deviations[key] > (worst ? deviations[worst] : 0) ? key : worst;
+    }, null);
+  }
+
+  function formatSessionDuration(ms) {
+    var seconds = Math.floor(ms / 1000);
+    return Math.floor(seconds / 60) + "분 " + (seconds % 60) + "초";
+  }
+
+  function renderSessionSummary(summary) {
+    var issue = Object.keys(summary.issues).reduce(function (longest, key) {
+      return summary.issues[key] > (longest ? summary.issues[longest] : 0) ? key : longest;
+    }, null);
+    var labels = { neck: "목 정렬", shoulder: "어깨 균형", body: "상체 기울기" };
+    $("#session-measured-time").text(summary.frames ? formatSessionDuration(summary.measuredMs) : "—");
+    $("#session-warning-time").text(summary.frames ? formatSessionDuration(summary.warningMs) : "—");
+    $("#session-main-issue").text(issue ? labels[issue] : "—");
+    $("#session-summary-note").text(summary.frames >= 2 ? "유효한 자세 측정 구간의 결과입니다." : "측정 시간을 계산할 만큼 자세가 기록되지 않았습니다.");
+    $("#session-summary").prop("hidden", false);
+
+  }
+
+  function setCameraStatus(status, detail) {
+    if ($("#tracking-badge").text() !== status) $("#tracking-badge").text(status);
+    if ($("#overlay-caption").text() !== detail) $("#overlay-caption").text(detail);
+  }
+
   function pauseCoaching() {
     lastMeasuredAt = undefined;
+    previousIssue = null;
     candidateStatus = undefined;
     coachStatus = "Good";
     if (calibration) calibration = { samples: [] };
   }
 
-  function updateCoaching(score, now) {
+  function updateCoaching(data, now) {
+    var score = data.total_score;
     var gap = now - lastMeasuredAt;
     if (gap > MAX_MEASUREMENT_GAP_MS) pauseCoaching();
+    recordSessionMeasurement(data, gap);
     if (lastMeasuredAt !== undefined && coachStatus !== "Good") {
       warningDurationMs += gap;
     }
@@ -863,23 +844,12 @@
   function showMeasurementUnavailable() {
     pauseCoaching();
     clearSkeleton();
-    $("#system-status-text, #stage-status, #tracking-badge, #score-status-badge, #feedback-badge, #risk-badge, #risk-status .risk-state").text("측정 불안정");
-    window.cancelAnimationFrame(scoreAnimations["#stage-score"]);
-    window.cancelAnimationFrame(scoreAnimations["#score-value"]);
-    $("#stage-score, #score-value").text("—");
+    setCameraStatus("측정 불안정", "머리, 어깨, 골반이 보이도록 카메라 위치를 조정해주세요.");
     $("#calibrate-posture").prop("disabled", true);
-    lastScore = 0;
-    updateScoreRing(0);
-    $("#feedback-title").text("카메라 위치를 조정해주세요");
-    var guidance = "머리, 어깨, 엉덩이가 프레임에 들어오도록 거리와 구도를 조정해주세요.";
-    $("#overlay-caption, #score-caption, #feedback-copy, #risk-status .risk-copy span").text(guidance);
-    $("#metrics-grid, #coach-list").html("");
-    $("#system-status-dot, #risk-status").removeClass("good warning critical");
-    $("#score-panel").removeClass("status-good status-warning status-critical");
-    $("#tracking-badge, #score-status-badge, #feedback-badge, #risk-badge")
-      .removeClass("good-bg critical-bg").addClass("warning-bg");
-    $("#coaching-status").text("측정 재개 대기 중");
-    $("#baseline-status").text(calibration ? "안정적인 측정이 시작되면 기준 자세를 다시 수집합니다" : "");
+    renderDashboard(fetchPostureData());
+    $("#score-caption").text("카메라에서 자세를 다시 잡으면 점수가 표시됩니다.");
+    $("#coaching-status").text("");
+    $("#baseline-status").text(calibration ? "측정이 안정되면 기준 자세를 다시 수집합니다." : "");
   }
 
   function savePendingAnalysis() {
@@ -899,9 +869,9 @@
   }
 
   function skeletonColor(status) {
-    if (status === "Good") return "#26c39f";
-    if (status === "Warning") return "#d7a000";
-    return "#d94343";
+    if (status === "Good") return "#9fb984";
+    if (status === "Warning") return "#9a6519";
+    return "#ad4036";
   }
 
   function coverTransform(fw, fh, cw, ch) {
@@ -1007,10 +977,9 @@
     $videoPanel.addClass("playing");
   }
 
-  function renderHistoryPanels() {
-    var sessions = getSessions();
-    var events = getEvents();
-    $("#history-count").text(sessions.length + "건");
+  function renderHistoryPanels(sessions, events) {
+    sessions = sessions || getSessions();
+    events = events || getEvents();
 
     if ($("#history-list").length) {
       if (!sessions.length) {
@@ -1108,6 +1077,7 @@
     }
     webcamStream = null;
     webcamEnabled = false;
+    $(".webcam-stage").removeClass("camera-active");
     savePendingAnalysis();
     pauseCoaching();
     calibration = null;
@@ -1119,14 +1089,15 @@
       video.srcObject = null;
     }
     renderDashboard(fetchPostureData());
-    $("#overlay-caption").text("실시간 자세 교정이 종료되었습니다. 다시 시작하려면 자세 교정 시작 버튼을 눌러주세요");
-    $("#tracking-badge").removeClass("good-bg critical-bg").addClass("warning-bg").text("분석 종료");
-    $(".camera-chip").text("웹캠 연결 종료");
+    setCameraStatus("카메라 꺼짐", "다시 시작하려면 자세 교정 시작을 눌러주세요.");
+    $("#stop-analysis-btn").prop("disabled", true);
+    $("#analyze-btn").prop("disabled", false).text("자세 교정 시작");
     $("#capture-time").text("--:--:--");
-    $("#score-caption").text("실시간 분석이 종료되었습니다. 다시 시작하면 자세 점수와 교정 피드백이 갱신됩니다.").css("color", "#ffffff");
-    $("#feedback-title").removeClass("good-text critical-text").addClass("warning-text").text("실시간 분석이 중지되었습니다");
-    $("#feedback-copy").text("자세 교정 시작 버튼을 누르면 웹캠과 스트리밍 분석이 다시 활성화됩니다.");
-    $("#feedback-badge").removeClass("good-bg critical-bg").addClass("warning-bg").text("분석 대기");
+    if (liveSummary) {
+      renderSessionSummary(liveSummary);
+      liveSummary = null;
+      document.getElementById("session-summary-title").focus();
+    }
     saveEvent({
       title: "실시간 분석 종료",
       description: "웹캠 스트리밍과 자세 분석 세션을 종료했습니다",
@@ -1228,61 +1199,25 @@
   }
 
   function renderDashboard(data) {
-    var currentStatus = data.status || deriveStatus(data.total_score);
-    var currentStatusClass = statusClass(currentStatus);
-    var localized = localizedStatus(currentStatus);
-    var detailedFeedback = buildDetailedFeedback(data, currentStatus);
-    var summaryFeedback = buildSummaryFeedback(data, currentStatus, detailedFeedback);
-
-    $("#system-status-text").text(localized);
-    $("#system-status-dot").removeClass("warning critical").addClass(currentStatusClass === "good" ? "" : currentStatusClass);
-    $("#stage-status").text(localized);
-    $("#overlay-caption").text(
-      data.has_pose === false
-        ? "상체가 카메라 화면에 충분히 들어오도록 위치를 조정해주세요"
-        : currentStatus === "Good"
-          ? "상체 랜드마크 추적이 안정적으로 유지됩니다"
-          : currentStatus === "Warning"
-            ? "자세 편차가 감지되어 교정 안내를 강화합니다"
-            : "위험 자세가 감지되어 즉시 교정을 권장합니다"
-    );
-    $("#score-panel").removeClass("status-good status-warning status-critical").addClass("status-" + currentStatusClass);
-    $("#score-status-badge").removeClass("good-bg warning-bg critical-bg").addClass(badgeClass(currentStatus)).text(localized);
-    $("#risk-status")
-      .removeClass("good warning critical")
-      .addClass(currentStatusClass)
-      .find(".risk-state")
-      .text(localized);
-    $("#risk-status .risk-copy span").text(summaryFeedback);
-    $("#risk-badge").removeClass("good-bg warning-bg critical-bg").addClass(badgeClass(currentStatus)).text(currentStatus === "Good" ? "위험도 낮음" : currentStatus === "Warning" ? "교정 필요" : "즉시 교정");
-    $("#feedback-copy").text(detailedFeedback);
-    $("#feedback-badge").removeClass("good-bg warning-bg critical-bg").addClass(badgeClass(currentStatus)).text(currentStatus === "Good" ? "안정적인 자세" : currentStatus === "Warning" ? "가벼운 교정 필요" : "즉시 교정 필요");
-    $("#feedback-title").removeClass("good-text warning-text critical-text").addClass(textClass(currentStatus)).text(currentStatus === "Good" ? "현재 자세가 안정적입니다" : currentStatus === "Warning" ? "자세 편차가 감지되었습니다" : "위험 자세가 감지되었습니다");
-    $("#tracking-badge")
-      .removeClass("good-bg warning-bg critical-bg")
-      .addClass(data.has_pose === false ? "warning-bg" : badgeClass(currentStatus))
-      .text(data.has_pose === false ? "상체 위치 조정" : currentStatus === "Good" ? "추적 안정" : currentStatus === "Warning" ? "편차 감지" : "위험 감지");
-
-    $("#stage-status").removeClass("good-text warning-text critical-text").addClass(textClass(currentStatus));
-    $("#stage-score").removeClass("good-text warning-text critical-text").addClass(textClass(currentStatus));
-    $("#score-value").removeClass("good-text warning-text critical-text").css("color", "");
-    $("#score-caption").removeClass("good-text warning-text critical-text").css("color", "#ffffff");
-
-    animateNumber("#stage-score", Number($("#stage-score").text()) || 0, data.total_score, "");
-    animateNumber("#score-value", lastScore, data.total_score, "");
-    lastScore = data.total_score;
-    $("#score-caption").text(summaryFeedback);
-
-    updateScoreRing(data.total_score);
+    var measured = data.has_pose !== false;
+    var status = data.status || deriveStatus(data.total_score);
+    $("#score-panel").removeClass("status-good status-warning status-critical")
+      .addClass(measured ? "status-" + statusClass(status) : "");
+    $("#score-status-badge").removeClass("good-bg warning-bg critical-bg")
+      .addClass(measured ? badgeClass(status) : "").text(measured ? localizedStatus(status) : "대기");
+    $("#score-value").text(measured ? formatNumber(data.total_score) : "—");
+    updateScoreRing(measured ? data.total_score : 0);
+    $("#score-caption").text(measured
+      ? buildSummaryFeedback(data, status, data.feedback).split(". ")[0].replace(/[^.!?]$/, "$&.")
+      : "자세 교정을 시작하면 점수와 교정 안내가 표시됩니다.");
+    var shoulderMeasured = measured && data.shoulder_measurement_ok !== false;
     $("#metrics-grid").html(
-      createMetricCard("목 정렬 각도", data.neck_angle, "°", data.has_pose === false ? "카메라 각도와 거리를 먼저 맞춰주세요" : getMetricHint("neck", data.neck_angle), data.has_pose === false ? "" : "neck") +
-      createMetricCard("어깨 불균형", (data.shoulder_measurement_ok === false ? "—" : formatNumber(data.shoulder_tilt)), "°", data.shoulder_measurement_ok === false ? "양쪽 어깨가 보여야 측정할 수 있습니다" : data.has_pose === false ? "상체가 프레임 안에 들어오면 측정을 시작합니다" : getMetricHint("shoulder", data.shoulder_tilt), data.has_pose === false ? "" : "shoulder") +
-      createMetricCard("상체 기울기", formatNumber(data.body_tilt), "°", data.has_pose === false ? "어깨와 상체가 모두 보이도록 조정해주세요" : getMetricHint("body", data.body_tilt), data.has_pose === false ? "" : "body") +
-      createMetricCard("추적 상태", data.has_pose === false ? "조정 필요" : localized, "", data.has_pose === false ? "좌표 추출 전 단계입니다. 상체 위치를 먼저 맞춰주세요" : currentStatus === "Good" ? "안정적인 자세 흐름이 유지됩니다" : currentStatus === "Warning" ? "가벼운 자세 흔들림이 감지됩니다" : "지속 시 부담이 커질 수 있습니다", "")
+      createMetricCard("목 정렬", measured ? formatNumber(data.neck_angle) : "—", measured ? "°" : "") +
+      createMetricCard("어깨 균형", shoulderMeasured ? formatNumber(data.shoulder_tilt) : "—", shoulderMeasured ? "°" : "",
+        measured && !shoulderMeasured ? "양쪽 어깨가 보이면 측정합니다." : "") +
+      createMetricCard("상체 기울기", measured ? formatNumber(data.body_tilt) : "—", measured ? "°" : "")
     );
-    $("#coach-list").html(buildCoachItems(data, currentStatus));
-    $("#capture-time").text(new Date().toLocaleTimeString("ko-KR"));
-
+    if (measured) $("#capture-time").text(new Date().toLocaleTimeString("ko-KR"));
   }
 
   function randomizeData(seed) {
@@ -1423,7 +1358,7 @@
           setBackendState(true);
           hideConnectionBanner();
           console.log("[WS] 실시간 분석 스트리밍 연결 성공");
-          $("#overlay-caption").text("실시간 분석 스트리밍이 연결되었습니다");
+          setCameraStatus("측정 준비 중", "첫 분석 결과를 기다리고 있습니다.");
         },
         onMessage: function (payload, rawPayload) {
           if (analysisSocket !== socket) return;
@@ -1441,7 +1376,8 @@
           }
           if (lastMeasuredAt === undefined) $("#coaching-status").text("자세 경고 없음");
           var now = performance.now();
-          updateCoaching(payload.total_score, now);
+          setCameraStatus("측정 중", "");
+          updateCoaching(payload, now);
           updateCalibration(payload, now);
           $("#calibrate-posture").prop("disabled", false);
           renderDashboard(payload);
@@ -1466,8 +1402,7 @@
           console.warn("[WS] 스트리밍 연결 에러");
           socketReady = false;
           showConnectionBanner("warning", "⚠ 백엔드 서버와의 스트리밍 연결이 불안정합니다. 서버가 실행 중인지 확인하세요.");
-          $("#overlay-caption").text("웹캠은 연결되었지만 실시간 분석 스트리밍 연결이 불안정합니다");
-          $("#tracking-badge").removeClass("good-bg critical-bg").addClass("warning-bg").text("스트리밍 재연결 중");
+          setCameraStatus("서버 연결 불안정", "연결이 복구되면 자세 측정을 재개합니다.");
         },
         onClose: function () {
           if (analysisSocket !== socket) return;
@@ -1477,7 +1412,11 @@
           pauseCoaching();
           socketReady = false;
           if (webcamEnabled) {
-            $("#overlay-caption").text("실시간 분석 스트리밍에 다시 연결하고 있습니다");
+            clearSkeleton();
+            renderDashboard(fetchPostureData());
+            $("#calibrate-posture").prop("disabled", true);
+            $("#coaching-status").text("");
+            setCameraStatus("서버 다시 연결 중", "연결이 복구되면 자세 측정을 재개합니다.");
             window.setTimeout(function () {
               if (webcamEnabled && !analysisSocket) {
                 connectAnalysisSocket();
@@ -1492,8 +1431,7 @@
       socketReady = false;
       analysisSocket = null;
       showConnectionBanner("warning", "⚠ 백엔드 서버에 연결할 수 없습니다. 터미널에서 cd backend 후 ../.venv/bin/python -m uvicorn app:app --reload --host 127.0.0.1 --port 8000 을 실행하세요.");
-      $("#overlay-caption").text("웹캠은 연결되었지만 실시간 분석 소켓 연결에 실패했습니다");
-      $("#tracking-badge").removeClass("good-bg critical-bg").addClass("warning-bg").text("소켓 연결 실패");
+      setCameraStatus("서버 연결 실패", "분석 서버가 실행 중인지 확인해주세요.");
     }
   }
 
@@ -1524,7 +1462,7 @@
       var fileMsg = "웹캠은 HTTP 서버를 통해 실행해야 합니다. 터미널에서 frontend/ 폴더를 'python3 -m http.server 5500' 으로 실행한 뒤 http://127.0.0.1:5500/pages/dashboard.html 로 접속하세요.";
       console.error("[Camera] file:// 프로토콜 감지됨 — 브라우저는 파일 직접 열기에서 카메라를 차단합니다. HTTP 서버로 실행하세요.");
       showConnectionBanner("error", "⚠ " + fileMsg);
-      $(".camera-chip").text("HTTP 서버 실행 필요");
+
       $("#overlay-caption").text("웹캠을 사용하려면 HTTP 서버를 통해 실행해야 합니다. README를 확인해주세요.");
       saveEvent({
         title: "파일 직접 열기 감지",
@@ -1537,12 +1475,12 @@
     }
 
     if (!video) {
-      $(".camera-chip").text("웹캠 화면 요소 없음");
+
       return Promise.reject(new Error("camera_video_element_missing"));
     }
 
     if (!window.isSecureContext && window.location.hostname !== "127.0.0.1" && window.location.hostname !== "localhost") {
-      $(".camera-chip").text("보안 컨텍스트 필요");
+
       saveEvent({
         title: "카메라 보안 컨텍스트 필요",
         description: "카메라는 https 또는 localhost 환경에서만 접근할 수 있습니다",
@@ -1588,9 +1526,10 @@
         return waitForVideoReady(video);
       }).then(function () {
         console.log("[Camera] 웹캠 스트리밍 시작 완료");
-        $(".camera-chip").text("웹캠 입력 연결됨");
-        $("#overlay-caption").text("실시간 웹캠 모니터링이 시작되었습니다");
-        $("#tracking-badge").removeClass("warning-bg critical-bg").addClass("good-bg").text("추적 안정");
+        $(".webcam-stage").addClass("camera-active");
+        startSessionSummary();
+        $("#stop-analysis-btn").prop("disabled", false);
+        setCameraStatus("카메라 켜짐", "분석 서버에 연결 중입니다.");
         saveEvent({
           title: "카메라 연결 성공",
           description: "실시간 모니터링 입력이 활성화되었습니다",
@@ -1651,9 +1590,7 @@
       }
 
       showConnectionBanner("error", "⚠ " + cameraMessage);
-      $("#overlay-caption").text(cameraMessage);
-      $("#tracking-badge").removeClass("good-bg critical-bg").addClass("warning-bg").text("카메라 대기");
-      $(".camera-chip").text(cameraChipText);
+      setCameraStatus(cameraChipText, cameraMessage);
       saveEvent({
         title: eventTitle,
         description: eventDescription,
@@ -1668,12 +1605,11 @@
 
   function requestWebcamAndAnalyze($button) {
     setButtonLoading($button, true, "웹캠 준비 중...", "자세 교정 시작");
-    $("#overlay-caption").text("웹캠 권한 승인을 기다리고 있습니다");
+    setCameraStatus("카메라 준비 중", "브라우저에서 카메라 권한을 승인해주세요.");
     initWebcam().then(function () {
       connectAnalysisSocket();
       startLiveSimulation();
-      setButtonLoading($button, false, "웹캠 준비 중...", "자세 교정 시작");
-      $("#overlay-caption").text(socketReady ? "웹캠 프레임을 실시간 스트리밍으로 분석하고 있습니다" : "웹캠은 연결되었습니다. 분석 스트리밍 연결을 시도하고 있습니다");
+      $button.text("자세 교정 중");
       showToast("웹캠 연결을 시작했습니다.");
     }).catch(function () {
       setButtonLoading($button, false, "웹캠 준비 중...", "자세 교정 시작");
@@ -1740,6 +1676,44 @@
     }
   }
 
+  function renderDashboardDemo() {
+    var now = new Date();
+    now.setHours(10, 42, 0, 0);
+    var snapshot = {
+      status: "Good", total_score: 88, neck_angle: 50, shoulder_tilt: 2.4, body_tilt: 4.1
+    };
+    var sessions = [
+      buildSessionEntry(snapshot, now.getTime()),
+      buildSessionEntry({ status: "Warning", total_score: 74, neck_angle: 39, shoulder_tilt: 4.8, body_tilt: 7.2 }, now - 5 * 60000),
+      buildSessionEntry({ status: "Good", total_score: 84, neck_angle: 47, shoulder_tilt: 3.2, body_tilt: 5.2 }, now - 11 * 60000)
+    ];
+    var events = [
+      { title: "자세 회복", description: "목을 바로 세우고 상체 정렬을 회복했습니다.", status: "Good", timestamp: now.getTime() },
+      { title: "목 정렬 주의", description: "고개가 앞으로 나온 자세가 지속되어 코칭을 표시했습니다.", status: "Warning", timestamp: now - 5 * 60000 },
+      { title: "기준 자세 설정", description: "개인 기준 자세를 저장했습니다.", status: "Good", timestamp: now - 11 * 60000 }
+    ];
+
+    renderDashboard(snapshot);
+    renderHistoryPanels(sessions, events);
+    renderSessionSummary({ frames: 2, measuredMs: 744000, warningMs: 78000, issues: { neck: 63000 } });
+    $("#session-summary-title").text("예시 세션 요약");
+    $("#session-summary-note").text("샘플 데이터로 표시한 코칭 결과입니다.");
+    $("#session-summary a").prop("hidden", true);
+    $("#dashboard-mode-link").attr("href", "dashboard.html").text("실제 코칭 열기");
+    $(".title-block p").text("데모 · 샘플 분석 결과와 코칭 기록");
+    $(".webcam-stage").addClass("camera-demo");
+    $(".demo-camera-image").prop("hidden", false);
+    setCameraStatus("자세 예시", "카메라 화면을 대신하는 안내 이미지입니다.");
+    $("#capture-time").text("오전 10:42");
+    $("#baseline-status").text("개인 기준 대비 · 목 −1.0° · 어깨 +0.4° · 상체 +0.6°");
+    $("#coaching-status").text("자세가 회복되었습니다");
+    $("#sidebar-latest-score").text("88점");
+    $("#sidebar-latest-status").text("양호 · 마지막 샘플 측정");
+    $("#sidebar-session-count").text(sessions.length);
+    $("#sidebar-guide-score").text("75점");
+    $("#analyze-btn, #mute-alert-btn, #clear-history-btn").prop("disabled", true);
+  }
+
   function initDashboard() {
     $("#calibrate-posture").click(function () {
       calibration = { samples: [] };
@@ -1749,22 +1723,28 @@
       return;
     }
 
-    renderDashboard(getLatestSessionOrBase());
+    if (new URLSearchParams(window.location.search).get("demo") === "1") {
+      renderDashboardDemo();
+      return;
+    }
+
+    renderDashboard(fetchPostureData());
+    updateMuteButton();
+    $("#mute-alert-btn").click(function () {
+      alertsMuted = !alertsMuted;
+      writeStorage("upright-ai-alerts-muted", alertsMuted);
+      var audio = document.getElementById("alert-audio");
+      audio.muted = alertsMuted;
+      if (alertsMuted) audio.pause();
+      updateMuteButton();
+    });
     renderHistoryPanels();
-    $("#overlay-caption").text("자세 교정 시작 버튼을 누르면 웹캠 허용 안내가 표시됩니다");
-    $("#tracking-badge").removeClass("good-bg critical-bg").addClass("warning-bg").text("카메라 대기");
-    $(".camera-chip").text("웹캠 연결 대기 중");
+    setCameraStatus("카메라 꺼짐", "시작하면 브라우저에서 카메라 권한을 요청합니다.");
+
     healthcheckBackend().then(function () {
       console.log("[Backend] 서버 연결 성공 (" + (window.API_BASE_URL || "http://127.0.0.1:8000") + ")");
       setBackendState(true);
       hideConnectionBanner();
-      saveEvent({
-        title: "백엔드 서버 연결 성공",
-        description: "FastAPI 자세 분석 서버와 연결되었습니다",
-        status: "Good",
-        timestamp: Date.now()
-      });
-      renderHistoryPanels();
     }).catch(function () {
       console.warn("[Backend] 서버 연결 실패 — 백엔드 서버를 먼저 실행하세요 (포트 8000)");
       setBackendState(false);
@@ -1785,24 +1765,12 @@
       }, 180);
     }
 
-    $("#refresh-btn").click(function () {
-      var video = document.getElementById("webcam-preview");
-      if (backendReady && webcamEnabled && video) {
-        requestWebcamAndAnalyze($("#analyze-btn"));
-        return;
-      }
-      renderDashboard(fetchPostureData());
-      $("#overlay-caption").text("자세 교정 시작 버튼을 누르면 웹캠 허용 안내가 표시됩니다");
-      showToast("대기 상태로 초기화했습니다.");
-    });
-
     $("#clear-history-btn").click(function () {
       clearSessions();
       pendingAnalysis = null;
       warningDurationMs = 0;
       writeStorage(STORAGE_KEYS.events, []);
       renderHistoryPanels();
-      renderDashboard(fetchPostureData());
       showToast("세션 히스토리를 초기화했습니다.");
     });
   }
@@ -1834,15 +1802,15 @@
         key: "score",
         label: "종합 자세 점수",
         data: series.score,
-        borderColor: "#0e7c66",
-        backgroundColor: "rgba(14, 124, 102, 0.12)",
+        borderColor: "#405c36",
+        backgroundColor: "rgba(64, 92, 54, 0.12)",
         fill: true,
         tension: 0.35,
         borderWidth: 3,
         pointRadius: 4,
         pointHoverRadius: 7,
         pointHitRadius: 18,
-        pointBackgroundColor: "#0e7c66",
+        pointBackgroundColor: "#405c36",
         pointBorderColor: "#ffffff",
         pointBorderWidth: 2
       },
@@ -1850,14 +1818,14 @@
         key: "neck",
         label: "목 정렬 각도",
         data: series.neck,
-        borderColor: "#123a52",
+        borderColor: "#34483f",
         backgroundColor: "transparent",
         tension: 0.35,
         borderWidth: 2,
         pointRadius: 3,
         pointHoverRadius: 6,
         pointHitRadius: 18,
-        pointBackgroundColor: "#123a52",
+        pointBackgroundColor: "#34483f",
         pointBorderColor: "#ffffff",
         pointBorderWidth: 2
       },
@@ -1865,14 +1833,14 @@
         key: "shoulder",
         label: "어깨 불균형",
         data: series.shoulder,
-        borderColor: "#d7a000",
+        borderColor: "#9a6519",
         backgroundColor: "transparent",
         tension: 0.35,
         borderWidth: 2,
         pointRadius: 3,
         pointHoverRadius: 6,
         pointHitRadius: 18,
-        pointBackgroundColor: "#d7a000",
+        pointBackgroundColor: "#9a6519",
         pointBorderColor: "#ffffff",
         pointBorderWidth: 2
       },
@@ -1880,14 +1848,14 @@
         key: "tilt",
         label: "상체 기울기",
         data: series.tilt,
-        borderColor: "#d94343",
+        borderColor: "#ad4036",
         backgroundColor: "transparent",
         tension: 0.35,
         borderWidth: 2,
         pointRadius: 3,
         pointHoverRadius: 6,
         pointHitRadius: 18,
-        pointBackgroundColor: "#d94343",
+        pointBackgroundColor: "#ad4036",
         pointBorderColor: "#ffffff",
         pointBorderWidth: 2
       }
