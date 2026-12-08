@@ -9,7 +9,9 @@
 
 ## Dashboard Preview
 
-![Upright AI dashboard showing the webcam standby panel, posture score, and feedback](docs/images/dashboard.png)
+![Upright AI dashboard demo with a posture illustration, sample metrics, session summary, and coaching history](docs/images/dashboard.png)
+
+Select **데모 보기** (View demo) from the dashboard to explore sample data without a camera.
 
 ---
 
@@ -323,7 +325,8 @@ The interface is in Korean. Button labels below are translated into English.
 3. Check the live posture score, status emoji, and feedback.
 4. Select **Set posture baseline** and hold a well-framed upright posture for three seconds. The dashboard shows angle differences for the current camera view.
 5. Review recent analyses and the event timeline. Coaching audio begins after three seconds of sustained poor posture. Recovery requires two seconds within the recovery thresholds. Frames with insufficient tracking are excluded from alerts and report aggregation.
-6. Click **Stop posture coaching** to stop the camera and live analysis. Saved results remain available on the Report page.
+6. Use the **Mute alerts** button to silence audio coaching. This preference is saved in the browser.
+7. Click **Stop** to turn off the camera and see the session summary with valid measurement time, warning time, and the area that needed the most adjustment. Saved analysis records are available on the Report page.
 
 ### Report (`report.html`)
 
