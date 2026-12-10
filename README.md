@@ -312,6 +312,8 @@ The dashboard sends binary JPEG frames. The endpoint also accepts legacy JSON te
 
 The API also returns `correction_target` and `correction_message`. It ranks measurable neck, shoulder, and upper-body deviations by severity, then by their weighted impact on the score. The live dashboard displays a targeted action after the same correction remains relevant for 1.2 seconds. Baseline calibration restarts if the measured angles vary too much during sampling.
 
+Live coaching additionally compares the measured angles with the saved baseline for the current camera view. A drop in neck angle of 8° or an increase in shoulder or trunk tilt of 4° or 5°, respectively, can trigger a warning even when the absolute score is good. The same deviation must persist for three seconds. A confirmed deviation uses 65% of the entry threshold for release, and audio alerts are at least 12 seconds apart. A tracking gap or view change restarts the timing. Calibration widens each personal margin slightly when stable samples are noisy, within caps of 2°, 1.5°, and 2° for neck, shoulder, and trunk. A side view can save neck and trunk baselines with an obscured shoulder. That shoulder is excluded from personal comparisons until a baseline can be measured. The API and chart scores still use the absolute scoring rules.
+
 The score combines **neck alignment, shoulder imbalance, and upper-body tilt** using a weighted sum. Scores near 80 receive a small adjustment to keep the distribution stable for typical seated postures.
 
 ---

@@ -5,8 +5,15 @@
   var frameSentAt;
   var frameCount = 0;
   var coachStatus = "Good";
+  var personallyTriggeredWarning = false;
   var candidateStatus;
   var candidateSince;
+  var candidateIssue;
+  var personalIssue;
+  var lastMeasuredView;
+  var lastAlertAt = -Infinity;
+  var ALERT_COOLDOWN_MS = 12000;
+  var PERSONAL_RELEASE_RATIO = 0.65;
   var lastMeasuredAt;
   var warningDurationMs = 0;
   var alertsMuted = readStorage("upright-ai-alerts-muted", false) === true;
@@ -17,6 +24,9 @@
   var stableCorrection;
   var CORRECTION_HOLD_MS = 1200;
   var CALIBRATION_SPREAD_LIMITS = [6, 4, 4];
+  var DEFAULT_BASELINE_MARGINS = [8, 4, 5];
+  var MAX_BASELINE_NOISE_MARGIN = [2, 1.5, 2];
+  var MIN_CALIBRATION_SAMPLES = 6;
   var pendingAnalysis;
   var calibration;
   var personalBaseline = readStorage("upright-ai-baseline", {});
@@ -674,9 +684,71 @@
   }
 
   function startSessionSummary() {
+    lastAlertAt = -Infinity;
     liveSummary = { frames: 0, measuredMs: 0, warningMs: 0, issues: { neck: 0, shoulder: 0, body: 0 } };
     previousIssue = null;
     $("#session-summary").prop("hidden", true);
+  }
+
+  function readBaseline(value) {
+    var angles = Array.isArray(value) ? value : value && value.angles;
+    if (!Array.isArray(angles) || angles.length !== 3 ||
+        !Number.isFinite(angles[0]) || !Number.isFinite(angles[2])) return null;
+
+    var savedMargins = value.margins;
+    var margins = DEFAULT_BASELINE_MARGINS.map(function (minimum, index) {
+      var saved = savedMargins && savedMargins[index];
+      return Number.isFinite(saved)
+        ? Math.min(minimum + MAX_BASELINE_NOISE_MARGIN[index], Math.max(minimum, saved))
+        : minimum;
+    });
+    return { angles: angles, margins: margins };
+  }
+
+  function median(values) {
+    var sorted = values.slice().sort(function (a, b) { return a - b; });
+    var mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+
+  function buildBaselineProfile(samples) {
+    var byAxis = [0, 1, 2].map(function (index) {
+      var values = samples.map(function (sample) { return sample[index]; }).filter(Number.isFinite);
+      return values.length >= MIN_CALIBRATION_SAMPLES ? values : [];
+    });
+    if (!byAxis[0].length || !byAxis[2].length) return null;
+    var moved = byAxis.some(function (values, index) {
+      return values.length > 0 && Math.max.apply(null, values) - Math.min.apply(null, values) > CALIBRATION_SPREAD_LIMITS[index];
+    });
+    if (moved) return null;
+
+    var angles = byAxis.map(function (values) { return values.length ? median(values) : null; });
+    var margins = byAxis.map(function (values, index) {
+      var noise = values.length ? median(values.map(function (value) { return Math.abs(value - angles[index]); })) : 0;
+      return DEFAULT_BASELINE_MARGINS[index] + Math.min(3 * noise, MAX_BASELINE_NOISE_MARGIN[index]);
+    });
+    return { angles: angles, margins: margins };
+  }
+
+  function evaluateBaselineDeviation(data, baseline, activeTarget) {
+    var profile = readBaseline(baseline);
+    if (!profile) return null;
+
+    var angles = profile.angles;
+    var margins = profile.margins;
+    var deviations = [
+      { target: "neck", amount: (angles[0] - data.neck_angle) / margins[0], message: "기준 자세보다 고개가 숙여졌어요. 시선을 조금 올리고 턱을 살짝 당겨보세요." },
+      { target: "shoulder", amount: Number.isFinite(angles[1]) ? (data.shoulder_tilt - angles[1]) / margins[1] : NaN, message: "기준 자세보다 어깨 높이 차이가 커졌어요. 양쪽 어깨에 힘을 빼보세요." },
+      { target: "body", amount: (data.body_tilt - angles[2]) / margins[2], message: "기준 자세보다 몸통이 더 기울었어요. 골반 위로 몸통을 다시 세워보세요." }
+    ];
+    return deviations.reduce(function (largest, deviation) {
+      if (deviation.target === "shoulder" && (data.shoulder_measurement_ok === false || data.shoulder_tilt === null)) {
+        return largest;
+      }
+      var threshold = deviation.target === activeTarget ? PERSONAL_RELEASE_RATIO : 1;
+      return deviation.amount >= threshold && (!largest || deviation.amount > largest.amount)
+        ? deviation : largest;
+    }, null);
   }
 
   function updateCorrection(data, now) {
@@ -746,30 +818,50 @@
 
   function pauseCoaching() {
     lastMeasuredAt = undefined;
+    lastMeasuredView = undefined;
+    personalIssue = null;
+    candidateIssue = null;
     previousIssue = null;
     correctionCandidate = null;
     stableCorrection = null;
     candidateStatus = undefined;
     coachStatus = "Good";
+    personallyTriggeredWarning = false;
     if (calibration) calibration = { samples: [] };
   }
 
   function updateCoaching(data, now) {
     var score = data.total_score;
     var gap = now - lastMeasuredAt;
-    if (gap > MAX_MEASUREMENT_GAP_MS) pauseCoaching();
-    data.coachingCue = updateCorrection(data, now);
-    recordSessionMeasurement(data, gap);
+    if (gap > MAX_MEASUREMENT_GAP_MS || (lastMeasuredView !== undefined && lastMeasuredView !== data.view_mode)) {
+      pauseCoaching();
+      gap = 0;
+    }
+    lastMeasuredView = data.view_mode;
+    var personalDeviation = calibration ? null
+      : evaluateBaselineDeviation(data, personalBaseline[data.view_mode], personalIssue);
+    personalIssue = personalDeviation ? personalDeviation.target : null;
+    var correction = personalDeviation && !data.correction_target ? {
+      correction_target: personalIssue,
+      correction_message: personalDeviation.message
+    } : data;
+    data.coachingCue = updateCorrection(correction, now);
+    recordSessionMeasurement(correction, gap);
     if (lastMeasuredAt !== undefined && coachStatus !== "Good") {
       warningDurationMs += gap;
     }
     lastMeasuredAt = now;
+
+    var warningThreshold = coachStatus === "Good" || personallyTriggeredWarning ? 78 : 82;
     var next = score < (coachStatus === "Critical" ? 64 : 60) ? "Critical"
-      : score < (coachStatus === "Good" ? 78 : 82) ? "Warning" : "Good";
-    if (next === coachStatus || next !== candidateStatus) {
+      : score < warningThreshold ? "Warning" : "Good";
+    var pendingIssue = next === "Good" ? personalIssue : null;
+    if (pendingIssue) next = "Warning";
+    if (next === coachStatus || next !== candidateStatus || pendingIssue !== candidateIssue) {
       if (next !== coachStatus && coachStatus === "Good") $("#coaching-status").text("자세 편차 지속 여부를 확인 중입니다");
       if (next === coachStatus && candidateStatus !== undefined && candidateStatus !== next && next === "Good") $("#coaching-status").text("자세 경고 없음");
       candidateStatus = next;
+      candidateIssue = pendingIssue;
       candidateSince = now;
       return;
     }
@@ -777,52 +869,50 @@
     var escalating = severity[next] > severity[coachStatus];
     if (now - candidateSince >= (escalating ? WARNING_HOLD_MS : RECOVERY_HOLD_MS)) {
       coachStatus = next;
-      if (escalating) playAlert();
-      $("#coaching-status").text(next === "Good" ? "자세가 회복되었습니다" : "자세를 조정해주세요");
+      personallyTriggeredWarning = Boolean(pendingIssue);
+      if (escalating && !alertsMuted && now - lastAlertAt >= ALERT_COOLDOWN_MS) {
+        playAlert();
+        lastAlertAt = now;
+      }
+      $("#coaching-status").text(next === "Good" ? "자세가 회복되었습니다"
+        : pendingIssue ? "개인 기준보다 자세가 흐트러졌어요" : "자세를 조정해주세요");
     }
   }
 
   function updateCalibration(data, now) {
     if (calibration) {
-      if (data.shoulder_measurement_ok === false) {
+      if (!Number.isFinite(data.neck_angle) || !Number.isFinite(data.body_tilt) ||
+          (data.view_mode !== "front" && data.view_mode !== "side")) {
         calibration = { samples: [] };
-        $("#baseline-status").text("양쪽 어깨가 보이도록 조정해주세요");
+        $("#baseline-status").text("머리와 상체가 안정적으로 보이도록 카메라 위치를 맞춰주세요.");
         return;
       }
       if (calibration.mode !== data.view_mode) {
         calibration = { mode: data.view_mode, start: now, samples: [] };
       }
-      calibration.samples.push([data.neck_angle, data.shoulder_tilt, data.body_tilt]);
-      if (now - calibration.start < CALIBRATION_MS || calibration.samples.length < 6) {
+      var shoulder = data.shoulder_measurement_ok === false ? null : data.shoulder_tilt;
+      calibration.samples.push([data.neck_angle, shoulder, data.body_tilt]);
+      if (now - calibration.start < CALIBRATION_MS || calibration.samples.length < MIN_CALIBRATION_SAMPLES) {
         $("#baseline-status").text("바른 자세를 3초간 유지해주세요");
         return;
       }
-      var sortedSamples = [0, 1, 2].map(function (index) {
-        var values = calibration.samples.map(function (sample) { return sample[index]; })
-          .sort(function (a, b) { return a - b; });
-        return values;
-      });
-      var moved = sortedSamples.some(function (values, index) {
-        return values[values.length - 1] - values[0] > CALIBRATION_SPREAD_LIMITS[index];
-      });
-      if (moved) {
+      var profile = buildBaselineProfile(calibration.samples);
+      if (!profile) {
         calibration = { samples: [] };
         $("#baseline-status").text("움직임이 감지됐어요. 바른 자세로 3초간 가만히 있어주세요.");
         return;
       }
-      personalBaseline[data.view_mode] = sortedSamples.map(function (values) {
-        return values[Math.floor(values.length / 2)];
-      });
+      personalBaseline[data.view_mode] = profile;
       writeStorage("upright-ai-baseline", personalBaseline);
       calibration = null;
     }
 
-    var values = personalBaseline[data.view_mode];
-    if (!values) {
+    var baseline = readBaseline(personalBaseline[data.view_mode]);
+    if (!baseline) {
       $("#baseline-status").text("현재 카메라 방향의 개인 기준 자세를 설정할 수 있습니다");
       return;
     }
-    $("#baseline-status").text("");
+    $("#baseline-status").text(Number.isFinite(baseline.angles[1]) ? "" : "목과 상체 기준이 설정됐어요. 어깨 기준은 양쪽 어깨가 보일 때 설정할 수 있어요.");
   }
 
   function showMeasurementUnavailable() {
@@ -1195,7 +1285,7 @@
         ? "현재 감지된 교정 항목이 없습니다."
         : buildSummaryFeedback(data, status, data.feedback).split(". ")[0].replace(/[^.!?]$/, "$&.")))
       : "코칭을 시작하면 여기에 교정 안내가 표시됩니다.");
-    var baseline = data.demoBaseline || personalBaseline[data.view_mode];
+    var profile = readBaseline(data.demoBaseline || personalBaseline[data.view_mode]);
     var metrics = [
       ["목 정렬", data.neck_angle, measured],
       ["어깨 균형", data.shoulder_tilt, measured && data.shoulder_measurement_ok !== false],
@@ -1204,7 +1294,8 @@
     $("#metrics-grid").html(metrics.map(function (metric, index) {
       var value = metric[1];
       var valid = metric[2] && Number.isFinite(value);
-      var delta = valid && baseline ? value - baseline[index] : null;
+      var baselineAngle = profile && profile.angles[index];
+      var delta = valid && Number.isFinite(baselineAngle) ? value - baselineAngle : null;
       var change = Number.isFinite(delta) ? (delta > 0 ? "+" : "") + delta.toFixed(1) + "°" : "—";
       return '<tr><th scope="row">' + metric[0] + '</th><td>' +
         (valid ? formatNumber(value) + "°" : "—") + '</td><td>' + change + '</td></tr>';
