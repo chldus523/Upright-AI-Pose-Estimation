@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Upright AI 자세 교정 대시보드</title>
-  <link rel="stylesheet" href="../css/style.css?v=5">
+  <link rel="stylesheet" href="../css/style.css?v=6">
 </head>
 <body>
   <div class="app-shell">
@@ -103,12 +103,14 @@
               <strong id="tracking-badge">카메라 꺼짐</strong>
               <span id="overlay-caption">시작하면 브라우저에서 카메라 권한을 요청합니다.</span>
             </div>
+            <div class="camera-controls">
+              <button id="analyze-btn" class="btn btn-primary">자세 교정 시작</button>
+              <button id="stop-analysis-btn" class="btn btn-secondary" hidden disabled>종료</button>
+            </div>
           </div>
           <div class="webcam-actions">
             <div class="btn-group">
-              <button id="analyze-btn" class="btn btn-primary">자세 교정 시작</button>
               <button id="calibrate-posture" class="btn btn-secondary" disabled>기준 자세 설정</button>
-              <button id="stop-analysis-btn" class="btn btn-secondary" disabled>종료</button>
               <button id="mute-alert-btn" class="btn btn-secondary" type="button" aria-label="경고음 음소거" aria-pressed="false">경고음 끄기</button>
             </div>
             <div class="capture-meta">
@@ -121,49 +123,22 @@
 
         <div class="metrics-stack">
           <div id="score-panel" class="score-panel">
-            <div class="score-label">종합 자세 점수</div>
-            <div class="score-main-row">
-              <div class="score-ring-wrap">
-                <svg class="score-ring-svg" viewBox="0 0 120 120" aria-hidden="true">
-                  <circle class="score-ring-track" cx="60" cy="60" r="50"/>
-                  <circle id="score-ring-fill" class="score-ring-fill" cx="60" cy="60" r="50"/>
-                </svg>
-                <div class="score-ring-inner">
-                  <svg id="score-face-svg" class="score-face-svg" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <g id="face-eyes-dot">
-                      <circle cx="14" cy="17" r="2.2" fill="currentColor"/>
-                      <circle cx="26" cy="17" r="2.2" fill="currentColor"/>
-                    </g>
-                    <g id="face-eyes-arc" style="display:none">
-                      <path d="M11 17 Q13.5 14 16 17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                      <path d="M24 17 Q26.5 14 29 17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                    </g>
-                    <g id="face-brows" style="display:none">
-                      <path d="M10 13 L16 17" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-                      <path d="M30 13 L24 17" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-                    </g>
-                    <path id="face-mouth" d="M11 24 Q20 33 29 24" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                    <g id="face-cheeks">
-                      <ellipse cx="11.5" cy="26.5" rx="3" ry="2" fill="currentColor" opacity="0.22"/>
-                      <ellipse cx="28.5" cy="26.5" rx="3" ry="2" fill="currentColor" opacity="0.22"/>
-                    </g>
-                  </svg>
-                </div>
-              </div>
-              <div class="score-right">
-                <div class="score-number-row">
-                  <div id="score-value" class="score-value">—</div>
-                  <div class="score-unit">/ 100</div>
-                </div>
-                <div id="score-status-badge" class="score-status-badge badge">대기</div>
-                <div id="coaching-status" class="coaching-status" aria-live="polite"></div>
-                <div id="score-caption" class="score-caption">자세 교정을 시작하면 점수와 교정 안내가 표시됩니다.</div>
-              </div>
+            <h3 class="score-label">자세 점수</h3>
+            <div class="score-number-row">
+              <strong id="score-value" class="score-value">—</strong>
+              <span class="score-unit">/ 100</span>
+              <span id="score-status-badge" class="score-condition"></span>
             </div>
+            <p id="score-caption" class="score-caption">코칭을 시작하면 여기에 교정 안내가 표시됩니다.</p>
+            <p id="coaching-status" class="coaching-status" aria-live="polite"></p>
           </div>
-
-          <div id="metrics-grid" class="metric-grid"></div>
-
+          <div class="card posture-measurements">
+            <h3>자세 측정</h3>
+            <table>
+              <thead><tr><th scope="col">항목</th><th scope="col">현재</th><th scope="col">기준 대비</th></tr></thead>
+              <tbody id="metrics-grid"></tbody>
+            </table>
+          </div>
         </div>
 
         <div class="card analysis-history-card">
@@ -237,6 +212,6 @@
   </audio>
   <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
   <script src="../js/api.js?v=3"></script>
-  <script src="../js/main.js?v=5"></script>
+  <script src="../js/main.js?v=6"></script>
 </body>
 </html>

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Upright AI 자세 리포트</title>
-  <link rel="stylesheet" href="../css/style.css">
+  <link rel="stylesheet" href="../css/style.css?v=6">
 </head>
 <body>
   <div class="app-shell">
@@ -66,15 +66,17 @@
           <h2>자세 분석 리포트</h2>
           <p>목 각도, 어깨 균형, 상체 기울기 변화를 시계열로 확인합니다.</p>
         </div>
-        <div class="status-cluster">
-          <div class="status-pill">
-            <span class="status-dot"></span>
-            <span>분석 구간: <strong>오늘</strong></span>
-          </div>
-        </div>
       </header>
 
       <section class="report-grid">
+        <section class="card" id="report-session-summary" hidden aria-labelledby="report-session-title">
+          <div class="card-header"><h3 id="report-session-title">최근 코칭 세션</h3></div>
+          <dl class="session-summary-metrics">
+            <div><dt>유효 측정 시간</dt><dd id="report-session-measured">—</dd></div>
+            <div><dt>자세 경고 시간</dt><dd id="report-session-warning">—</dd></div>
+            <div><dt>가장 오래 흐트러진 부위</dt><dd id="report-session-issue">—</dd></div>
+          </dl>
+        </section>
         <div class="report-summary">
           <div class="summary-card">
             <span>최근 분석 결과</span>
@@ -102,9 +104,9 @@
           <div class="card-header">
             <div>
               <h3>분석 필터</h3>
-              <p>저장된 프론트엔드 세션 데이터를 기준으로 기간과 표시 지표를 전환할 수 있습니다.</p>
+              <p>확인할 기간과 추이 그래프에 표시할 항목을 선택하세요.</p>
             </div>
-            <div id="report-source-badge" class="badge good-bg">기본 데이터</div>
+            <div id="report-source-badge" class="badge">저장 기록 없음</div>
           </div>
           <div class="report-controls">
             <div class="filter-group">
@@ -133,9 +135,13 @@
               <h3>자세 추이 그래프</h3>
               <p>종합 점수와 핵심 생체역학 지표를 함께 비교해 변화 흐름을 파악합니다.</p>
             </div>
-            <div class="badge warning-bg">분석 차트 활성화</div>
           </div>
-          <canvas id="postureChart"></canvas>
+          <div id="report-chart-empty" class="empty-state">
+            <strong>선택한 기간에 분석 기록이 없습니다.</strong>
+            <a href="dashboard.html?demo=1">데모 대시보드 보기</a>
+          </div>
+          <p id="report-chart-unavailable" hidden>그래프를 불러올 수 없습니다. 측정값은 아래 기록에서 확인할 수 있어요.</p>
+          <canvas id="postureChart" hidden></canvas>
         </div>
 
         <div class="card">
@@ -158,6 +164,6 @@
   <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="../js/api.js"></script>
-  <script src="../js/main.js"></script>
+  <script src="../js/main.js?v=6"></script>
 </body>
 </html>
