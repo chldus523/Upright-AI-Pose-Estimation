@@ -60,6 +60,8 @@ function mapBackendPayload(payload) {
     shoulder_tilt: payload.shoulder_measurement_ok === false ? null : Number(payload.shoulder_tilt_deg || 0),
     body_tilt: Number(payload.upper_body_tilt_deg || 0),
     feedback: payload.feedback_message || "",
+    correction_target: payload.correction_target,
+    correction_message: payload.correction_message || "",
     has_pose: payload.has_pose !== false,
     visibility_ok: Boolean(payload.visibility_ok),
     measurement_ok: payload.measurement_ok !== false && payload.has_pose !== false && Boolean(payload.visibility_ok),

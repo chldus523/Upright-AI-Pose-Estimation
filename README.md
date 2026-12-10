@@ -310,6 +310,8 @@ The dashboard sends binary JPEG frames. The endpoint also accepts legacy JSON te
 | Warning | 60–77 | Yellow | Alert sound and posture guidance |
 | Critical | 0–59 | Red | Repeated alerts and a prompt to adjust posture |
 
+The API also returns `correction_target` and `correction_message`. It ranks measurable neck, shoulder, and upper-body deviations by severity, then by their weighted impact on the score. The live dashboard displays a targeted action after the same correction remains relevant for 1.2 seconds. Baseline calibration restarts if the measured angles vary too much during sampling.
+
 The score combines **neck alignment, shoulder imbalance, and upper-body tilt** using a weighted sum. Scores near 80 receive a small adjustment to keep the distribution stable for typical seated postures.
 
 ---
