@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 
 from mediapipe_util import POSE_LANDMARKS, default_model_path
-from posture import MetricSmoother, build_api_result, compute_metrics
+from posture import MetricSmoother, build_api_result, compute_metrics, select_correction
 
 
 def make_landmarks(hidden_side=None):
@@ -45,6 +45,7 @@ class PostureTests(unittest.TestCase):
         leaning = metrics(landmarks)
         self.assertTrue(leaning.turtle_neck)
         self.assertLess(leaning.total_score, upright.total_score)
+        self.assertEqual(build_api_result(leaning)["correction_target"], "neck")
         self.assertEqual(build_api_result(leaning)["coordinates"]["nose"], (320, 144, -0.15))
 
     def test_side_pose_uses_visible_side(self):
@@ -61,11 +62,21 @@ class PostureTests(unittest.TestCase):
         result = build_api_result(metrics(landmarks, mode="front"))
         self.assertTrue(result["has_pose"])
         self.assertFalse(result["measurement_ok"])
+        self.assertIsNone(result["correction_target"])
 
     def test_side_view_can_measure_without_both_shoulders(self):
         result = build_api_result(metrics(make_landmarks(hidden_side="right")))
         self.assertTrue(result["measurement_ok"])
         self.assertFalse(result["shoulder_measurement_ok"])
+        self.assertNotEqual(result["correction_target"], "shoulder")
+
+    def test_prioritizes_severity_then_weighted_loss(self):
+        self.assertEqual(select_correction([
+            ("neck", "Warning", 40, 0.4),
+            ("body", "Needs Correction", 60, 0.3),
+            ("shoulder", "Needs Correction", 40, 0.3),
+        ]), "shoulder")
+        self.assertIsNone(select_correction([("neck", "Good", 99, 0.4)]))
 
     def test_smoothing_resets_for_missing_measurement_and_view_change(self):
         smoother = MetricSmoother()

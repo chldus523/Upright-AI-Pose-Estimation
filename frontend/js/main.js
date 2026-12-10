@@ -12,6 +12,11 @@
   var alertsMuted = readStorage("upright-ai-alerts-muted", false) === true;
   var liveSummary;
   var previousIssue;
+  var correctionCandidate;
+  var correctionSince;
+  var stableCorrection;
+  var CORRECTION_HOLD_MS = 1200;
+  var CALIBRATION_SPREAD_LIMITS = [6, 4, 4];
   var pendingAnalysis;
   var calibration;
   var personalBaseline = readStorage("upright-ai-baseline", {});
@@ -674,6 +679,22 @@
     $("#session-summary").prop("hidden", true);
   }
 
+  function updateCorrection(data, now) {
+    if (data.correction_target === undefined) return undefined;
+    if (!data.correction_target) {
+      correctionCandidate = null;
+      stableCorrection = null;
+      return "";
+    }
+    if (data.correction_target !== correctionCandidate) {
+      correctionCandidate = data.correction_target;
+      correctionSince = now;
+      stableCorrection = null;
+    }
+    if (now - correctionSince >= CORRECTION_HOLD_MS) stableCorrection = correctionCandidate;
+    return stableCorrection ? data.correction_message : "자세 편차가 지속되는지 확인하고 있어요.";
+  }
+
   function recordSessionMeasurement(data, gap) {
     if (!liveSummary) return;
     liveSummary.frames += 1;
@@ -681,6 +702,10 @@
       liveSummary.measuredMs += gap;
       if (coachStatus !== "Good") liveSummary.warningMs += gap;
       if (previousIssue) liveSummary.issues[previousIssue] += gap;
+    }
+    if (data.correction_target !== undefined) {
+      previousIssue = stableCorrection;
+      return;
     }
     var deviations = {
       neck: (46 - data.neck_angle) / 7,
@@ -722,6 +747,8 @@
   function pauseCoaching() {
     lastMeasuredAt = undefined;
     previousIssue = null;
+    correctionCandidate = null;
+    stableCorrection = null;
     candidateStatus = undefined;
     coachStatus = "Good";
     if (calibration) calibration = { samples: [] };
@@ -731,6 +758,7 @@
     var score = data.total_score;
     var gap = now - lastMeasuredAt;
     if (gap > MAX_MEASUREMENT_GAP_MS) pauseCoaching();
+    data.coachingCue = updateCorrection(data, now);
     recordSessionMeasurement(data, gap);
     if (lastMeasuredAt !== undefined && coachStatus !== "Good") {
       warningDurationMs += gap;
@@ -769,9 +797,20 @@
         $("#baseline-status").text("바른 자세를 3초간 유지해주세요");
         return;
       }
-      personalBaseline[data.view_mode] = [0, 1, 2].map(function (index) {
+      var sortedSamples = [0, 1, 2].map(function (index) {
         var values = calibration.samples.map(function (sample) { return sample[index]; })
           .sort(function (a, b) { return a - b; });
+        return values;
+      });
+      var moved = sortedSamples.some(function (values, index) {
+        return values[values.length - 1] - values[0] > CALIBRATION_SPREAD_LIMITS[index];
+      });
+      if (moved) {
+        calibration = { samples: [] };
+        $("#baseline-status").text("움직임이 감지됐어요. 바른 자세로 3초간 가만히 있어주세요.");
+        return;
+      }
+      personalBaseline[data.view_mode] = sortedSamples.map(function (values) {
         return values[Math.floor(values.length / 2)];
       });
       writeStorage("upright-ai-baseline", personalBaseline);
@@ -1152,7 +1191,9 @@
     $("#score-status-badge").text(measured ? localizedStatus(status) : "");
     $("#score-value").text(measured ? formatNumber(data.total_score) : "—");
     $("#score-caption").text(measured
-      ? buildSummaryFeedback(data, status, data.feedback).split(". ")[0].replace(/[^.!?]$/, "$&.")
+      ? (data.coachingCue || (data.correction_target === null
+        ? "현재 감지된 교정 항목이 없습니다."
+        : buildSummaryFeedback(data, status, data.feedback).split(". ")[0].replace(/[^.!?]$/, "$&.")))
       : "코칭을 시작하면 여기에 교정 안내가 표시됩니다.");
     var baseline = data.demoBaseline || personalBaseline[data.view_mode];
     var metrics = [

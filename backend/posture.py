@@ -87,6 +87,7 @@ class PostureMetrics:
     visibility_ok: bool
     forward_head_measurement_ok: bool
     shoulder_measurement_ok: bool
+    correction_target: Optional[str]
 
 
 class MetricSmoother:
@@ -513,6 +514,24 @@ def build_impact_factor(
     return " ".join(impacts[:3])
 
 
+CORRECTION_GUIDANCE = {
+    "neck": "시선을 정면에 두고 턱을 살짝 뒤로 당겨보세요.",
+    "shoulder": "양쪽 어깨에 힘을 빼고 높이를 맞춰보세요.",
+    "body": "골반 위로 가슴을 세우고 몸통을 가운데로 맞춰보세요.",
+}
+
+
+def select_correction(components):
+    """Rank measured deviations by severity and weighted score loss."""
+    severity = {"Good": 0, "Warning": 1, "Needs Correction": 2}
+    candidates = (
+        (severity[status], (100 - score) * weight, target)
+        for target, status, score, weight in components
+        if status != "Good"
+    )
+    return max(candidates, key=lambda item: item[:2], default=(0, 0, None))[2]
+
+
 def build_api_result(metrics: PostureMetrics) -> dict:
     neck_angle_deg = round(float(metrics.neck_angle_deg or 0.0), 2)
     shoulder_tilt_deg = round(float(metrics.shoulder_tilt_deg or 0.0), 2)
@@ -520,8 +539,12 @@ def build_api_result(metrics: PostureMetrics) -> dict:
     head_forward_z = round(float(metrics.head_forward_offset_z or 0.0), 4)
     forward_ratio = round(float(metrics.forward_ratio or 0.0), 4)
 
+    measurement_ok = metrics.visibility_ok and metrics.neck_angle_deg is not None and metrics.upper_body_tilt_deg is not None
+    target = metrics.correction_target if measurement_ok else None
     return {
         "has_pose": True,
+        "correction_target": target,
+        "correction_message": CORRECTION_GUIDANCE.get(target, ""),
         "status": metrics.classification,
         "turtle_neck": bool(metrics.turtle_neck),
         "neck_angle_deg": neck_angle_deg,
@@ -532,7 +555,7 @@ def build_api_result(metrics: PostureMetrics) -> dict:
         "total_score": int(metrics.total_score),
         "feedback_message": metrics.feedback_message,
         "visibility_ok": bool(metrics.visibility_ok),
-        "measurement_ok": metrics.visibility_ok and metrics.neck_angle_deg is not None and metrics.upper_body_tilt_deg is not None,
+        "measurement_ok": measurement_ok,
         "shoulder_measurement_ok": metrics.shoulder_measurement_ok,
         "forward_head_measurement_ok": bool(metrics.forward_head_measurement_ok),
         "view_mode": metrics.view_mode,
@@ -775,6 +798,12 @@ def compute_metrics(
         SHOULDER_NORMAL_THRESHOLD, SHOULDER_WARNING_THRESHOLD, higher_is_better=False,
     )
     trunk_status = classify_metric(upper_body_tilt_deg, TRUNK_NORMAL_THRESHOLD, TRUNK_WARNING_THRESHOLD, higher_is_better=False)
+    corrections = [
+        ("neck", neck_status, neck_score, TOTAL_SCORE_WEIGHTS["neck"]),
+        ("body", trunk_status, trunk_score, TOTAL_SCORE_WEIGHTS["trunk"]),
+    ]
+    if shoulder_measurement_ok:
+        corrections.append(("shoulder", shoulder_status, shoulder_score, TOTAL_SCORE_WEIGHTS["shoulder"]))
     classification = classify_total_score(total_score)
     feedback_message = build_feedback_message(
         neck_status,
@@ -818,6 +847,7 @@ def compute_metrics(
         visibility_ok=visibility_ok,
         forward_head_measurement_ok=forward_head_measurement_ok,
         shoulder_measurement_ok=shoulder_measurement_ok,
+        correction_target=select_correction(corrections),
     )
 
 
@@ -841,6 +871,8 @@ def analyze_landmarks(frame, results, smoother):
             smoother.reset()
         return {
             "has_pose": False,
+            "correction_target": None,
+            "correction_message": "",
             "status": "Warning",
             "turtle_neck": False,
             "neck_angle_deg": 0.0,
