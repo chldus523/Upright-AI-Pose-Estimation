@@ -621,59 +621,6 @@
     return detailedFeedback ? detailedFeedback.split(". ").slice(0, 2).join(". ") : "위험 자세가 감지되었습니다. 자세를 즉시 다시 정렬해주세요.";
   }
 
-  function updateScoreRing(score) {
-    var ringEl = document.getElementById("score-ring-fill");
-    if (!ringEl) return;
-    var circumference = 314.16;
-    var clamped = Math.min(100, Math.max(0, Number(score) || 0));
-    ringEl.style.strokeDashoffset = circumference * (1 - clamped / 100);
-    updateScoreFace(clamped);
-  }
-
-  function updateScoreFace(clamped) {
-    var eyesDot = document.getElementById("face-eyes-dot");
-    var eyesArc = document.getElementById("face-eyes-arc");
-    var brows   = document.getElementById("face-brows");
-    var mouth   = document.getElementById("face-mouth");
-    var cheeks  = document.getElementById("face-cheeks");
-    if (!mouth) return;
-    if (clamped >= 90) {
-      eyesDot && (eyesDot.style.display = "none");
-      eyesArc && (eyesArc.style.display = "");
-      brows   && (brows.style.display   = "none");
-      cheeks  && (cheeks.style.display  = "");
-      mouth.setAttribute("d", "M11 24 Q20 33 29 24");
-    } else if (clamped >= 80) {
-      eyesDot && (eyesDot.style.display = "");
-      eyesArc && (eyesArc.style.display = "none");
-      brows   && (brows.style.display   = "none");
-      cheeks  && (cheeks.style.display  = "none");
-      mouth.setAttribute("d", "M13 24 Q20 30 27 24");
-    } else if (clamped >= 65) {
-      eyesDot && (eyesDot.style.display = "");
-      eyesArc && (eyesArc.style.display = "none");
-      brows   && (brows.style.display   = "none");
-      cheeks  && (cheeks.style.display  = "none");
-      mouth.setAttribute("d", "M14 26 L26 26");
-    } else {
-      eyesDot && (eyesDot.style.display = "");
-      eyesArc && (eyesArc.style.display = "none");
-      brows   && (brows.style.display   = "");
-      cheeks  && (cheeks.style.display  = "none");
-      mouth.setAttribute("d", "M13 29 Q20 23 27 29");
-    }
-  }
-
-  function createMetricCard(title, value, suffix, hint) {
-    return [
-      '<div class="metric-card">',
-      "<h4>" + title + "</h4>",
-      "<strong>" + value + suffix + "</strong>",
-      hint ? "<span>" + hint + "</span>" : "",
-      "</div>"
-    ].join("");
-  }
-
   function playAlert() {
     var audioElement = document.getElementById("alert-audio");
     if (alertsMuted) return;
@@ -750,14 +697,18 @@
     return Math.floor(seconds / 60) + "분 " + (seconds % 60) + "초";
   }
 
-  function renderSessionSummary(summary) {
-    var issue = Object.keys(summary.issues).reduce(function (longest, key) {
-      return summary.issues[key] > (longest ? summary.issues[longest] : 0) ? key : longest;
+  function primaryIssue(issues) {
+    var issue = Object.keys(issues).reduce(function (longest, key) {
+      return issues[key] > (longest ? issues[longest] : 0) ? key : longest;
     }, null);
     var labels = { neck: "목 정렬", shoulder: "어깨 균형", body: "상체 기울기" };
+    return labels[issue] || "—";
+  }
+
+  function renderSessionSummary(summary) {
     $("#session-measured-time").text(summary.frames ? formatSessionDuration(summary.measuredMs) : "—");
     $("#session-warning-time").text(summary.frames ? formatSessionDuration(summary.warningMs) : "—");
-    $("#session-main-issue").text(issue ? labels[issue] : "—");
+    $("#session-main-issue").text(primaryIssue(summary.issues));
     $("#session-summary-note").text(summary.frames >= 2 ? "유효한 자세 측정 구간의 결과입니다." : "측정 시간을 계산할 만큼 자세가 기록되지 않았습니다.");
     $("#session-summary").prop("hidden", false);
 
@@ -832,19 +783,13 @@
       $("#baseline-status").text("현재 카메라 방향의 개인 기준 자세를 설정할 수 있습니다");
       return;
     }
-    function delta(value, index) {
-      var change = value - values[index];
-      return (change >= 0 ? "+" : "") + change.toFixed(1) + "°";
-    }
-    var shoulder = data.shoulder_measurement_ok === false ? "미측정" : delta(data.shoulder_tilt, 1);
-    $("#baseline-status").text("개인 기준 대비 · 목 " + delta(data.neck_angle, 0) +
-      " · 어깨 " + shoulder + " · 상체 " + delta(data.body_tilt, 2));
+    $("#baseline-status").text("");
   }
 
   function showMeasurementUnavailable() {
     pauseCoaching();
     clearSkeleton();
-    setCameraStatus("측정 불안정", "머리, 어깨, 골반이 보이도록 카메라 위치를 조정해주세요.");
+    setCameraStatus("측정 불안정", "머리부터 골반까지 화면에 들어오도록 카메라를 조금 멀리 두세요.");
     $("#calibrate-posture").prop("disabled", true);
     renderDashboard(fetchPostureData());
     $("#score-caption").text("카메라에서 자세를 다시 잡으면 점수가 표시됩니다.");
@@ -1090,10 +1035,11 @@
     }
     renderDashboard(fetchPostureData());
     setCameraStatus("카메라 꺼짐", "다시 시작하려면 자세 교정 시작을 눌러주세요.");
-    $("#stop-analysis-btn").prop("disabled", true);
-    $("#analyze-btn").prop("disabled", false).text("자세 교정 시작");
+    $("#stop-analysis-btn").prop("disabled", true).prop("hidden", true);
+    $("#analyze-btn").prop("disabled", false).prop("hidden", false).text("자세 교정 시작");
     $("#capture-time").text("--:--:--");
     if (liveSummary) {
+      if (liveSummary.measuredMs > 0) writeStorage("upright-ai-latest-coaching", liveSummary);
       renderSessionSummary(liveSummary);
       liveSummary = null;
       document.getElementById("session-summary-title").focus();
@@ -1203,20 +1149,25 @@
     var status = data.status || deriveStatus(data.total_score);
     $("#score-panel").removeClass("status-good status-warning status-critical")
       .addClass(measured ? "status-" + statusClass(status) : "");
-    $("#score-status-badge").removeClass("good-bg warning-bg critical-bg")
-      .addClass(measured ? badgeClass(status) : "").text(measured ? localizedStatus(status) : "대기");
+    $("#score-status-badge").text(measured ? localizedStatus(status) : "");
     $("#score-value").text(measured ? formatNumber(data.total_score) : "—");
-    updateScoreRing(measured ? data.total_score : 0);
     $("#score-caption").text(measured
       ? buildSummaryFeedback(data, status, data.feedback).split(". ")[0].replace(/[^.!?]$/, "$&.")
-      : "자세 교정을 시작하면 점수와 교정 안내가 표시됩니다.");
-    var shoulderMeasured = measured && data.shoulder_measurement_ok !== false;
-    $("#metrics-grid").html(
-      createMetricCard("목 정렬", measured ? formatNumber(data.neck_angle) : "—", measured ? "°" : "") +
-      createMetricCard("어깨 균형", shoulderMeasured ? formatNumber(data.shoulder_tilt) : "—", shoulderMeasured ? "°" : "",
-        measured && !shoulderMeasured ? "양쪽 어깨가 보이면 측정합니다." : "") +
-      createMetricCard("상체 기울기", measured ? formatNumber(data.body_tilt) : "—", measured ? "°" : "")
-    );
+      : "코칭을 시작하면 여기에 교정 안내가 표시됩니다.");
+    var baseline = data.demoBaseline || personalBaseline[data.view_mode];
+    var metrics = [
+      ["목 정렬", data.neck_angle, measured],
+      ["어깨 균형", data.shoulder_tilt, measured && data.shoulder_measurement_ok !== false],
+      ["상체 기울기", data.body_tilt, measured]
+    ];
+    $("#metrics-grid").html(metrics.map(function (metric, index) {
+      var value = metric[1];
+      var valid = metric[2] && Number.isFinite(value);
+      var delta = valid && baseline ? value - baseline[index] : null;
+      var change = Number.isFinite(delta) ? (delta > 0 ? "+" : "") + delta.toFixed(1) + "°" : "—";
+      return '<tr><th scope="row">' + metric[0] + '</th><td>' +
+        (valid ? formatNumber(value) + "°" : "—") + '</td><td>' + change + '</td></tr>';
+    }).join(""));
     if (measured) $("#capture-time").text(new Date().toLocaleTimeString("ko-KR"));
   }
 
@@ -1430,7 +1381,7 @@
       console.error("[WS] 소켓 생성 실패:", error);
       socketReady = false;
       analysisSocket = null;
-      showConnectionBanner("warning", "⚠ 백엔드 서버에 연결할 수 없습니다. 터미널에서 cd backend 후 ../.venv/bin/python -m uvicorn app:app --reload --host 127.0.0.1 --port 8000 을 실행하세요.");
+      showConnectionBanner("warning", "분석 서버에 연결할 수 없습니다. 로컬 서버를 실행한 뒤 다시 시도해주세요.");
       setCameraStatus("서버 연결 실패", "분석 서버가 실행 중인지 확인해주세요.");
     }
   }
@@ -1528,7 +1479,8 @@
         console.log("[Camera] 웹캠 스트리밍 시작 완료");
         $(".webcam-stage").addClass("camera-active");
         startSessionSummary();
-        $("#stop-analysis-btn").prop("disabled", false);
+        $("#stop-analysis-btn").prop("disabled", false).prop("hidden", false);
+        $("#analyze-btn").prop("hidden", true);
         setCameraStatus("카메라 켜짐", "분석 서버에 연결 중입니다.");
         saveEvent({
           title: "카메라 연결 성공",
@@ -1680,7 +1632,7 @@
     var now = new Date();
     now.setHours(10, 42, 0, 0);
     var snapshot = {
-      status: "Good", total_score: 88, neck_angle: 50, shoulder_tilt: 2.4, body_tilt: 4.1
+      status: "Good", total_score: 88, neck_angle: 50, shoulder_tilt: 2.4, body_tilt: 4.1, demoBaseline: [51, 2, 3.5]
     };
     var sessions = [
       buildSessionEntry(snapshot, now.getTime()),
@@ -1705,13 +1657,13 @@
     $(".demo-camera-image").prop("hidden", false);
     setCameraStatus("자세 예시", "카메라 화면을 대신하는 안내 이미지입니다.");
     $("#capture-time").text("오전 10:42");
-    $("#baseline-status").text("개인 기준 대비 · 목 −1.0° · 어깨 +0.4° · 상체 +0.6°");
     $("#coaching-status").text("자세가 회복되었습니다");
     $("#sidebar-latest-score").text("88점");
     $("#sidebar-latest-status").text("양호 · 마지막 샘플 측정");
     $("#sidebar-session-count").text(sessions.length);
     $("#sidebar-guide-score").text("75점");
-    $("#analyze-btn, #mute-alert-btn, #clear-history-btn").prop("disabled", true);
+    $(".camera-controls").prop("hidden", true);
+    $("#mute-alert-btn, #clear-history-btn").prop("disabled", true);
   }
 
   function initDashboard() {
@@ -1748,7 +1700,7 @@
     }).catch(function () {
       console.warn("[Backend] 서버 연결 실패 — 백엔드 서버를 먼저 실행하세요 (포트 8000)");
       setBackendState(false);
-      showConnectionBanner("warning", "⚠ 백엔드 서버에 연결할 수 없습니다. 터미널에서 cd backend 후 ../.venv/bin/python -m uvicorn app:app --reload --host 127.0.0.1 --port 8000 을 실행하세요.");
+      showConnectionBanner("warning", "분석 서버에 연결할 수 없습니다. 로컬 서버를 실행한 뒤 다시 시도해주세요.");
       saveEvent({
         title: "백엔드 서버 연결 실패",
         description: "FastAPI 서버가 실행 중인지 확인이 필요합니다",
@@ -1767,6 +1719,7 @@
 
     $("#clear-history-btn").click(function () {
       clearSessions();
+      writeStorage("upright-ai-latest-coaching", null);
       pendingAnalysis = null;
       warningDurationMs = 0;
       writeStorage(STORAGE_KEYS.events, []);
@@ -1776,10 +1729,6 @@
   }
 
   function buildSeriesFromSessions(sessions) {
-    if (!sessions.length) {
-      return fetchReportSeries();
-    }
-
     var ordered = sessions.slice().reverse();
     return {
       labels: ordered.map(function (session) {
@@ -1865,9 +1814,7 @@
   function updateReportSummary(series) {
     var scores = series.score;
     var avg = scores.reduce(function (sum, value) { return sum + value; }, 0) / scores.length;
-    var sessions = getSessions();
-    var latestSession = sessions[0];
-    $("#recent-score").text(latestSession ? latestSession.total_score + "점" : scores[scores.length - 1] + "점");
+    $("#recent-score").text(scores[scores.length - 1] + "점");
     $("#avg-score").text(Math.round(avg) + "점");
     $("#low-score").text(Math.min.apply(null, scores) + "점");
     $("#high-score").text(Math.max.apply(null, scores) + "점");
@@ -1905,7 +1852,7 @@
       var todaySessions = sessions.filter(function (s) {
         return new Date(s.timestamp).toDateString() === todayStr;
       });
-      return todaySessions.length ? todaySessions : sessions.slice(0, 5);
+      return todaySessions;
     }
     if (reportState.range === "recent") {
       return sessions.slice(0, 5);
@@ -1914,28 +1861,30 @@
   }
 
   function refreshReport() {
-    if (!$("#postureChart").length || typeof Chart === "undefined") {
+    var summary = readStorage("upright-ai-latest-coaching", null);
+    if (summary && summary.issues) {
+      $("#report-session-summary").prop("hidden", false);
+      $("#report-session-measured").text(formatSessionDuration(summary.measuredMs));
+      $("#report-session-warning").text(formatSessionDuration(summary.warningMs));
+      $("#report-session-issue").text(primaryIssue(summary.issues));
+    }
+    var sessions = getActiveReportSessions();
+    var recorded = sessions.filter(function (session) { return Number.isFinite(session.warning_duration_ms); });
+    var warning = recorded.reduce(function (sum, session) { return sum + session.warning_duration_ms; }, 0);
+    $("#warning-duration").text(recorded.length ? formatSessionDuration(warning) : "—");
+    $("#report-source-badge").text(sessions.length ? "측정 " + sessions.length + "건" : "저장 기록 없음");
+    renderReportHistory(sessions);
+    var chartAvailable = typeof Chart !== "undefined";
+    $("#postureChart").prop("hidden", !sessions.length || !chartAvailable);
+    $("#report-chart-unavailable").prop("hidden", !sessions.length || chartAvailable);
+    $("#report-chart-empty").prop("hidden", Boolean(sessions.length));
+    if (!sessions.length) {
+      $("#recent-score, #avg-score, #low-score, #high-score").text("—");
       return;
     }
-
-    var activeSessions = getActiveReportSessions();
-    var measuredDurations = activeSessions.filter(function (session) {
-      return Number.isFinite(session.warning_duration_ms);
-    });
-    var warningSeconds = Math.floor(measuredDurations.reduce(function (sum, session) {
-      return sum + session.warning_duration_ms;
-    }, 0) / 1000);
-    $("#warning-duration").text(measuredDurations.length
-      ? Math.floor(warningSeconds / 60) + "분 " + (warningSeconds % 60) + "초" : "—");
-    var usingSessions = activeSessions.length > 0;
-    var series = usingSessions ? buildSeriesFromSessions(activeSessions) : fetchReportSeries();
-    $("#report-source-badge")
-      .removeClass("good-bg warning-bg")
-      .addClass(usingSessions ? "good-bg" : "warning-bg")
-      .text(usingSessions ? "저장 세션 기반" : "기본 데이터");
-
+    var series = buildSeriesFromSessions(sessions);
     updateReportSummary(series);
-    renderReportHistory(getSessions());
+    if (!chartAvailable) return;
 
     if (!reportChart) {
       reportChart = new Chart(document.getElementById("postureChart"), {
@@ -2040,7 +1989,7 @@
   }
 
   function initReport() {
-    if (!$("#postureChart").length || typeof Chart === "undefined") {
+    if (!$("#postureChart").length) {
       return;
     }
 
