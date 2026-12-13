@@ -381,10 +381,10 @@
   }
 
   function deriveStatus(score) {
-    if (score >= 80) {
+    if (score >= 78) {
       return "Good";
     }
-    if (score >= 65) {
+    if (score >= 60) {
       return "Warning";
     }
     return "Critical";

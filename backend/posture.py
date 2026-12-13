@@ -16,13 +16,13 @@ from mediapipe.tasks.python import vision
 
 from mediapipe_util import (
     POSE_LANDMARKS,
+    VISIBILITY_THRESHOLD,
     create_pose_landmarker,
     default_model_path,
     detect_pose_image,
 )
 
 
-VISIBILITY_THRESHOLD = 0.55
 SHOULDER_Y_LIFT_RATIO = 0.06
 SHOULDER_Y_LIFT_MIN_PX = 4
 NECK_NORMAL_THRESHOLD = 48.0
@@ -497,23 +497,6 @@ def shoulder_height_asymmetry_ratio(points: Dict[str, Point]) -> float:
     return abs(left_shoulder.y - right_shoulder.y) / shoulder_span
 
 
-def build_impact_factor(
-    turtle_neck: bool,
-    shoulder_imbalance: bool,
-    upper_body_tilt_bad: bool,
-) -> str:
-    impacts = []
-    if turtle_neck:
-        impacts.append("Forward head posture may increase neck loading and fatigue over time.")
-    if shoulder_imbalance:
-        impacts.append("Shoulder imbalance can increase uneven muscle loading around the neck and upper back.")
-    if upper_body_tilt_bad:
-        impacts.append("Upper body tilt can add strain to the thoracic spine and back muscles.")
-    if not impacts:
-        impacts.append("No major postural loading risk is indicated by the current frame.")
-    return " ".join(impacts[:3])
-
-
 CORRECTION_GUIDANCE = {
     "neck": "시선을 정면에 두고 턱을 살짝 뒤로 당겨보세요.",
     "shoulder": "양쪽 어깨에 힘을 빼고 높이를 맞춰보세요.",
@@ -522,7 +505,6 @@ CORRECTION_GUIDANCE = {
 
 
 def select_correction(components):
-    """Rank measured deviations by severity and weighted score loss."""
     severity = {"Good": 0, "Warning": 1, "Needs Correction": 2}
     candidates = (
         (severity[status], (100 - score) * weight, target)
@@ -553,6 +535,9 @@ def build_api_result(metrics: PostureMetrics) -> dict:
         "head_forward_z": head_forward_z,
         "forward_ratio": forward_ratio,
         "total_score": int(metrics.total_score),
+        "neck_score": int(metrics.neck_score),
+        "shoulder_score": int(metrics.shoulder_score),
+        "trunk_score": int(metrics.trunk_score),
         "feedback_message": metrics.feedback_message,
         "visibility_ok": bool(metrics.visibility_ok),
         "measurement_ok": measurement_ok,
@@ -572,7 +557,7 @@ def compute_metrics(
     landmark_indexes: Dict[str, int],
     preferred_mode: str = "auto",
     *,
-    smoother: Optional[MetricSmoother] = _METRIC_SMOOTHER,
+    smoother: Optional[MetricSmoother] = None,
 ) -> Optional[PostureMetrics]:
     if not pose_landmarks:
         return None

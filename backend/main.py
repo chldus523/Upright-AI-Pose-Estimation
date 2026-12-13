@@ -1,6 +1,7 @@
 import argparse
 import logging
 import os
+import time
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -81,8 +82,8 @@ def run(camera_id: int, width: int, height: int, model_path: str, mode: str) -> 
 
                 frame_count += 1
                 frame = cv2.flip(frame, 1)
+                timestamp_ms = max(timestamp_ms + 1, time.monotonic_ns() // 1_000_000)
                 results = detect_pose(landmarker, frame, timestamp_ms)
-                timestamp_ms += 33
 
                 pose_landmarks = results.pose_landmarks[0] if results.pose_landmarks else None
                 metrics = compute_metrics(

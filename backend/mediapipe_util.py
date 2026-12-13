@@ -224,7 +224,7 @@ def draw_overlay(image, metrics: Optional["PostureMetrics"], requested_mode: str
     draw_texts(
         image,
         [
-            (text, (OVERLAY_ORIGIN_X, OVERLAY_ORIGIN_Y + index * 24), status_color if index == 0 else (0, 0, 0), 20)
+            (text, (OVERLAY_ORIGIN_X, OVERLAY_ORIGIN_Y + index * 24), status_color, 20)
             for index, text in enumerate(overlay_lines)
         ],
     )
