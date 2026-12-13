@@ -1,46 +1,62 @@
-import cv2
-import mediapipe as mp
 import math
+import sys
+import time
+from pathlib import Path
 
-mp_pose = mp.solutions.pose
-pose = mp_pose.Pose()
+import cv2
 
-cap = cv2.VideoCapture(0)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 
-while cap.isOpened():
-    ret, frame = cap.read()
-    if not ret:
-        break
+from mediapipe_util import create_pose_landmarker, default_model_path, detect_pose
 
-    image = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-    results = pose.process(image)
 
-    if results.pose_landmarks:
-        landmarks = results.pose_landmarks.landmark
+def calculate_cva(ear, shoulder, width, height):
+    # 좌우 어느 쪽을 보고 앉아도 같은 각도가 나오도록 dx는 절댓값을 사용
+    dx = abs(ear.x - shoulder.x) * width
+    dy = (shoulder.y - ear.y) * height
+    return math.degrees(math.atan2(dy, dx))
 
-        ear = landmarks[7]        # 귀
-        shoulder = landmarks[11] # C7 대체
 
-        dx = ear.x - shoulder.x
-        dy = ear.y - shoulder.y
+def main():
+    cap = cv2.VideoCapture(0)
 
-        angle = math.degrees(math.atan2(dy, dx))
-        CVA = abs(angle)
+    with create_pose_landmarker(str(default_model_path())) as pose:
+        timestamp_ms = 0
+        while cap.isOpened():
+            ret, frame = cap.read()
+            if not ret:
+                break
 
-        if CVA < 38:
-            text = "BAD POSTURE"
-        else:
-            text = "GOOD POSTURE"
+            timestamp_ms = max(timestamp_ms + 1, time.monotonic_ns() // 1_000_000)
+            results = detect_pose(pose, frame, timestamp_ms)
 
-        cv2.putText(frame, f"CVA: {CVA:.2f}", (10, 30),
-                    cv2.FONT_HERSHEY_SIMPLEX, 1, (0,255,0), 2)
-        cv2.putText(frame, text, (10, 70),
-                    cv2.FONT_HERSHEY_SIMPLEX, 1, (0,0,255), 2)
+            if results.pose_landmarks:
+                landmarks = results.pose_landmarks[0]
 
-    cv2.imshow('CVA Test', frame)
+                ear = landmarks[7]        # 귀
+                shoulder = landmarks[11] # C7 대체
 
-    if cv2.waitKey(1) & 0xFF == 27:
-        break
+                height, width = frame.shape[:2]
+                CVA = calculate_cva(ear, shoulder, width, height)
 
-cap.release()
-cv2.destroyAllWindows()
+                if CVA < 38:
+                    text = "BAD POSTURE"
+                else:
+                    text = "GOOD POSTURE"
+
+                cv2.putText(frame, f"CVA: {CVA:.2f}", (10, 30),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1, (0,255,0), 2)
+                cv2.putText(frame, text, (10, 70),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1, (0,0,255), 2)
+
+            cv2.imshow('CVA Test', frame)
+
+            if cv2.waitKey(1) & 0xFF == 27:
+                break
+
+    cap.release()
+    cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()
