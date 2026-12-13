@@ -39,6 +39,8 @@
   var webcamStream;
   var analysisSocket;
   var socketReady = false;
+  var wsReconnectDelay = 600;
+  var WS_RECONNECT_MAX_DELAY_MS = 30000;
   var webcamEnabled = false;
   var backendReady = false;
   var analysisInFlight = false;
@@ -338,6 +340,12 @@
 
     window.$ = domLite;
     return domLite;
+  }
+
+  function escapeHtml(value) {
+    var div = document.createElement("div");
+    div.textContent = String(value == null ? "" : value);
+    return div.innerHTML;
   }
 
   function statusClass(status) {
@@ -1024,11 +1032,7 @@
     $imagePanel.toggleClass("active", !showVideo);
     $videoPanel.toggleClass("active", showVideo);
 
-    if (showVideo) {
-      resetGuideVideoPreview();
-    } else {
-      resetGuideVideoPreview();
-    }
+    resetGuideVideoPreview();
   }
 
   function resetGuideVideoPreview() {
@@ -1067,7 +1071,7 @@
             '<div class="' + itemClass + '">',
             '<div class="history-meta">',
             "<strong>" + localizedStatus(session.status) + " 상태</strong>",
-            "<span>" + formatTime(session.timestamp) + " · 목 " + session.neck_angle + "° · 어깨 " + (session.shoulder_tilt === null ? "미측정" : formatNumber(session.shoulder_tilt) + "°") + "</span>",
+            "<span>" + formatTime(session.timestamp) + " · 목 " + escapeHtml(formatNumber(session.neck_angle)) + "° · 어깨 " + (session.shoulder_tilt === null ? "미측정" : escapeHtml(formatNumber(session.shoulder_tilt)) + "°") + "</span>",
             "</div>",
             '<div class="history-score">' + session.total_score + "</div>",
             "</div>"
@@ -1438,6 +1442,7 @@
         onOpen: function () {
           if (analysisSocket !== socket) return;
           socketReady = true;
+          wsReconnectDelay = 600;
           setBackendState(true);
           hideConnectionBanner();
           console.log("[WS] 실시간 분석 스트리밍 연결 성공");
@@ -1500,11 +1505,13 @@
             $("#calibrate-posture").prop("disabled", true);
             $("#coaching-status").text("");
             setCameraStatus("서버 다시 연결 중", "연결이 복구되면 자세 측정을 재개합니다.");
+            var delay = wsReconnectDelay;
+            wsReconnectDelay = Math.min(wsReconnectDelay * 2, WS_RECONNECT_MAX_DELAY_MS);
             window.setTimeout(function () {
               if (webcamEnabled && !analysisSocket) {
                 connectAnalysisSocket();
               }
-            }, 600);
+            }, delay);
           }
         }
       });
@@ -1966,9 +1973,9 @@
       return [
         '<div class="report-history-card">',
         "<strong>" + formatTime(session.timestamp) + " · " + localizedStatus(session.status) + "</strong>",
-        '<div class="history-stat-row"><span>종합 점수</span><span>' + session.total_score + "점</span></div>",
-        '<div class="history-stat-row"><span>목 정렬</span><span>' + session.neck_angle + "°</span></div>",
-        '<div class="history-stat-row"><span>어깨 불균형</span><span>' + (session.shoulder_tilt === null ? "미측정" : formatNumber(session.shoulder_tilt) + "°") + "</span></div>",
+        '<div class="history-stat-row"><span>종합 점수</span><span>' + escapeHtml(session.total_score) + "점</span></div>",
+        '<div class="history-stat-row"><span>목 정렬</span><span>' + escapeHtml(formatNumber(session.neck_angle)) + "°</span></div>",
+        '<div class="history-stat-row"><span>어깨 불균형</span><span>' + (session.shoulder_tilt === null ? "미측정" : escapeHtml(formatNumber(session.shoulder_tilt)) + "°") + "</span></div>",
         "</div>"
       ].join("");
     }).join(""));
