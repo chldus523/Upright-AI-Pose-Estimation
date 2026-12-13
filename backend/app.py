@@ -8,8 +8,9 @@ os.environ.setdefault("MPLCONFIGDIR", ".cache/matplotlib")
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from mediapipe_util import create_pose_landmarker, default_model_path, detect_pose
@@ -21,14 +22,28 @@ logging.basicConfig(
 )
 logger = logging.getLogger("upright.api")
 
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024   # 10 MB per REST frame
+MAX_WS_FRAME_BYTES = 10 * 1024 * 1024  # 10 MB per WebSocket frame
+
+_CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
+
 app = FastAPI(title="Upright Posture API")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_CORS_ORIGINS,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
 
 
 @app.get("/health")
@@ -39,6 +54,8 @@ async def health():
 @app.post("/analyze")
 async def analyze(file: UploadFile = File(...)):
     payload = await file.read()
+    if len(payload) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image payload too large (max 10 MB).")
     result = await run_in_threadpool(analyze_upload, payload)
     logger.info("REST /analyze: has_pose=%s score=%s", result.get("has_pose"), result.get("total_score"))
     return result
@@ -61,6 +78,8 @@ async def analyze_websocket(websocket: WebSocket):
                 break
             try:
                 image_data = event.get("bytes")
+                if image_data is not None and len(image_data) > MAX_WS_FRAME_BYTES:
+                    raise ValueError("frame_too_large")
                 if image_data is None:
                     image_data = read_legacy_message(event.get("text"))
                 if not image_data:
