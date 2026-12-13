@@ -2,7 +2,19 @@ import unittest
 from types import SimpleNamespace
 
 from mediapipe_util import POSE_LANDMARKS, default_model_path
-from posture import MetricSmoother, build_api_result, compute_metrics, select_correction
+from posture import (
+    CORRECTION_GUIDANCE_FHP,
+    MetricSmoother,
+    build_api_result,
+    compute_fhp_grade_front,
+    compute_fhp_grade_side,
+    compute_metrics,
+    score_cva_smooth,
+    score_forward_ratio_smooth,
+    score_head_forward_z_smooth,
+    score_shf_smooth,
+    select_correction,
+)
 
 
 def make_landmarks(hidden_side=None):
@@ -95,6 +107,120 @@ class PostureTests(unittest.TestCase):
             ))
         batch.reset()
         self.assertEqual(batch.smooth_frame((("neck", None),)), (None,))
+
+
+class FHPGradeTests(unittest.TestCase):
+    def test_grade_side_normal(self):
+        self.assertEqual(compute_fhp_grade_side(60.0, 0.05), 0)
+
+    def test_grade_side_mild_cva(self):
+        # 48 <= cva < 55 → Grade 1
+        self.assertEqual(compute_fhp_grade_side(50.0, 0.05), 1)
+
+    def test_grade_side_moderate_cva(self):
+        # 38 <= cva < 48 → Grade 2
+        self.assertEqual(compute_fhp_grade_side(43.0, 0.05), 2)
+
+    def test_grade_side_severe_cva(self):
+        # cva < 38 → Grade 3
+        self.assertEqual(compute_fhp_grade_side(30.0, 0.05), 3)
+
+    def test_grade_side_shf_dominates(self):
+        # Normal CVA but SHF ratio > 0.30 (Grade 3) → SHF wins
+        self.assertEqual(compute_fhp_grade_side(60.0, 0.35), 3)
+
+    def test_grade_side_moderate_shf_mild_cva_gives_moderate(self):
+        # SHF grade 2 (0.22-0.30) beats CVA grade 1
+        self.assertEqual(compute_fhp_grade_side(50.0, 0.25), 2)
+
+    def test_grade_front_normal(self):
+        self.assertEqual(compute_fhp_grade_front(0.0, 0.0), 0)
+
+    def test_grade_front_mild_z(self):
+        # -0.05 < z < -0.02 → Grade 1
+        self.assertEqual(compute_fhp_grade_front(-0.03, 0.0), 1)
+
+    def test_grade_front_moderate_z(self):
+        # -0.08 < z < -0.05 → Grade 2
+        self.assertEqual(compute_fhp_grade_front(-0.06, 0.0), 2)
+
+    def test_grade_front_severe_z(self):
+        self.assertEqual(compute_fhp_grade_front(-0.15, 0.0), 3)
+
+    def test_grade_front_ratio_dominates(self):
+        # z=0 but ratio > 0.14 (Grade 3) → ratio wins
+        self.assertEqual(compute_fhp_grade_front(0.0, 0.20), 3)
+
+    def test_upright_pose_fhp_grade_zero(self):
+        m = metrics(make_landmarks())
+        self.assertEqual(m.fhp_grade, 0)
+        self.assertFalse(m.turtle_neck)
+
+    def test_severe_nose_forward_fhp_grade_three(self):
+        landmarks = make_landmarks()
+        landmarks[POSE_LANDMARKS["nose"]].z = -0.15
+        m = metrics(landmarks)
+        self.assertEqual(m.fhp_grade, 3)
+        self.assertTrue(m.turtle_neck)
+
+    def test_mild_nose_forward_fhp_grade_one(self):
+        landmarks = make_landmarks()
+        landmarks[POSE_LANDMARKS["nose"]].z = -0.03
+        m = metrics(landmarks)
+        self.assertGreaterEqual(m.fhp_grade, 1)
+        self.assertTrue(m.turtle_neck)
+
+    def test_api_result_includes_fhp_grade(self):
+        result = build_api_result(metrics(make_landmarks()))
+        self.assertIn("fhp_grade", result)
+        self.assertIsInstance(result["fhp_grade"], int)
+        self.assertEqual(result["fhp_grade"], 0)
+
+    def test_grade_specific_correction_message_for_neck(self):
+        landmarks = make_landmarks()
+        landmarks[POSE_LANDMARKS["nose"]].z = -0.15
+        result = build_api_result(metrics(landmarks))
+        self.assertEqual(result["correction_target"], "neck")
+        self.assertEqual(result["correction_message"], CORRECTION_GUIDANCE_FHP[3])
+
+    def test_score_cva_smooth_monotone_increasing(self):
+        values = [20.0, 30.0, 38.0, 44.0, 48.0, 55.0, 65.0, 80.0]
+        scores = [score_cva_smooth(v) for v in values]
+        for i in range(len(scores) - 1):
+            self.assertLessEqual(scores[i], scores[i + 1],
+                msg=f"score_cva_smooth not monotone at index {i}: {scores[i]} > {scores[i+1]}")
+
+    def test_score_head_forward_z_smooth_monotone_decreasing(self):
+        # More negative z → worse → lower score
+        values = [-0.20, -0.10, -0.08, -0.05, -0.02, 0.0, 0.02]
+        scores = [score_head_forward_z_smooth(v) for v in values]
+        for i in range(len(scores) - 1):
+            self.assertLessEqual(scores[i], scores[i + 1],
+                msg=f"score_head_forward_z_smooth not monotone at index {i}: {scores[i]} > {scores[i+1]}")
+
+    def test_score_forward_ratio_smooth_monotone_decreasing(self):
+        # Larger ratio → worse → lower score
+        values = [0.0, 0.03, 0.05, 0.10, 0.14, 0.20, 0.30]
+        scores = [score_forward_ratio_smooth(v) for v in values]
+        for i in range(len(scores) - 1):
+            self.assertGreaterEqual(scores[i], scores[i + 1],
+                msg=f"score_forward_ratio_smooth not monotone at index {i}: {scores[i]} < {scores[i+1]}")
+
+    def test_score_shf_smooth_monotone_decreasing(self):
+        values = [0.0, 0.08, 0.14, 0.22, 0.30, 0.40]
+        scores = [score_shf_smooth(v) for v in values]
+        for i in range(len(scores) - 1):
+            self.assertGreaterEqual(scores[i], scores[i + 1],
+                msg=f"score_shf_smooth not monotone at index {i}: {scores[i]} < {scores[i+1]}")
+
+    def test_score_grade_boundaries_no_jump(self):
+        # Score at each CVA grade boundary should differ by < 20 (no cliff)
+        boundaries = [38.0, 48.0, 55.0]
+        for b in boundaries:
+            below = score_cva_smooth(b - 0.1)
+            above = score_cva_smooth(b + 0.1)
+            self.assertLess(abs(above - below), 20,
+                msg=f"Large jump at CVA boundary {b}: below={below}, above={above}")
 
 
 if __name__ == "__main__":

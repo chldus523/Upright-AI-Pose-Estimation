@@ -25,24 +25,43 @@ from mediapipe_util import (
 
 SHOULDER_Y_LIFT_RATIO = 0.06
 SHOULDER_Y_LIFT_MIN_PX = 4
-NECK_NORMAL_THRESHOLD = 48.0
-NECK_WARNING_THRESHOLD = 38.0
+
+# CVA (Craniovertebral Angle) thresholds — pixel-space proxy, adapted from Yip et al. 2008
+# Grade 0 Normal ≥ NECK_GRADE0_DEG, Grade 1 Mild, Grade 2 Moderate, Grade 3 Severe
+NECK_GRADE0_DEG = 55.0          # Normal ceiling; above → 100 score
+NECK_NORMAL_THRESHOLD = 48.0    # Grade 0→1 boundary (Yip: ~49°)
+NECK_WARNING_THRESHOLD = 38.0   # Grade 1→2 boundary (Yip: ~44°, adjusted for proxy)
+
+# Side-view head-forward ratio (ear-shoulder horizontal / torso height)
+# Normalized to torso height per Dunk et al. 2004 methodology
+SHF_GRADE0_RATIO = 0.08   # Normal
+SHF_GRADE1_RATIO = 0.14   # Mild
+SHF_GRADE2_RATIO = 0.22   # Moderate
+SHF_GRADE3_RATIO = 0.30   # Severe
+
+# Z-depth thresholds (MediaPipe normalized depth, negative = head forward)
+HEAD_FORWARD_Z_WARNING_THRESHOLD = -0.02   # Grade 1 onset
+HEAD_FORWARD_Z_BAD_THRESHOLD = -0.05       # Grade 2 onset
+HEAD_FORWARD_Z_SEVERE_THRESHOLD = -0.08    # Grade 3 onset (new)
+
+# Front-view lateral ear-shoulder forward ratio thresholds
+FORWARD_RATIO_WARNING_THRESHOLD = 0.05    # Grade 1
+FORWARD_RATIO_BAD_THRESHOLD = 0.10        # Grade 2
+FORWARD_RATIO_SEVERE_THRESHOLD = 0.14     # Grade 3 (new)
+
 SHOULDER_NORMAL_THRESHOLD = 4.0
 SHOULDER_WARNING_THRESHOLD = 7.0
 TRUNK_NORMAL_THRESHOLD = 5.5
 TRUNK_WARNING_THRESHOLD = 10.0
-HEAD_FORWARD_Z_WARNING_THRESHOLD = -0.02
-HEAD_FORWARD_Z_BAD_THRESHOLD = -0.05
-FORWARD_RATIO_WARNING_THRESHOLD = 0.05
-FORWARD_RATIO_BAD_THRESHOLD = 0.10
 SIDE_VIEW_SCORE_MARGIN = 1.5
 TRACKING_SCORE_STEP = 8
 TRACKING_SCORE_FHP_BONUS = 12
 TOTAL_SCORE_WEIGHTS = {"neck": 0.4, "shoulder": 0.3, "trunk": 0.3}
-NECK_PENALTY_STRENGTH = 0.9
 SMOOTHING_ALPHA = 0.55
 ROLLING_WINDOW_SIZE = 5
 _IMAGE_LANDMARKER_LOCK = threading.Lock()
+
+_FHP_GRADE_STATUS = ("Good", "Warning", "Needs Correction", "Needs Correction")
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +98,7 @@ class PostureMetrics:
     shoulder_score: int
     trunk_score: int
     tracking_score: int
+    fhp_grade: int
     turtle_neck_score: Optional[int]
     turtle_neck: bool
     total_score: int
@@ -342,6 +362,126 @@ def score_cva(value: Optional[float]) -> int:
     return clamp_score(54.0 - ((NECK_WARNING_THRESHOLD - value) * 2.4))
 
 
+def score_cva_smooth(value: Optional[float]) -> int:
+    """Smooth 4-zone CVA score. Zones align with Yip 2008 grade boundaries."""
+    if value is None:
+        return 70
+    if value >= NECK_GRADE0_DEG:
+        return clamp_score(94.0 + min((value - NECK_GRADE0_DEG) / 15.0, 1.0) * 6.0)
+    if value >= NECK_NORMAL_THRESHOLD:
+        span = NECK_GRADE0_DEG - NECK_NORMAL_THRESHOLD
+        return clamp_score(80.0 + (value - NECK_NORMAL_THRESHOLD) / span * 14.0)
+    if value >= NECK_WARNING_THRESHOLD:
+        span = NECK_NORMAL_THRESHOLD - NECK_WARNING_THRESHOLD
+        return clamp_score(52.0 + (value - NECK_WARNING_THRESHOLD) / span * 28.0)
+    return clamp_score(52.0 - (NECK_WARNING_THRESHOLD - value) * 1.8)
+
+
+def score_head_forward_z_smooth(value: Optional[float]) -> int:
+    """Smooth z-depth score with 4-grade intermediate points (no step penalties)."""
+    if value is None:
+        return 85
+    if value >= 0.0:
+        return 100
+    if value >= -0.015:
+        return clamp_score(100.0 - (abs(value) / 0.015) * 10.0)
+    if value >= HEAD_FORWARD_Z_WARNING_THRESHOLD:
+        return clamp_score(90.0 - ((abs(value) - 0.015) / 0.005) * 10.0)
+    if value >= HEAD_FORWARD_Z_BAD_THRESHOLD:
+        span = abs(HEAD_FORWARD_Z_BAD_THRESHOLD - HEAD_FORWARD_Z_WARNING_THRESHOLD)
+        return clamp_score(80.0 - ((abs(value) - abs(HEAD_FORWARD_Z_WARNING_THRESHOLD)) / span) * 30.0)
+    if value >= HEAD_FORWARD_Z_SEVERE_THRESHOLD:
+        span = abs(HEAD_FORWARD_Z_SEVERE_THRESHOLD - HEAD_FORWARD_Z_BAD_THRESHOLD)
+        return clamp_score(50.0 - ((abs(value) - abs(HEAD_FORWARD_Z_BAD_THRESHOLD)) / span) * 32.0)
+    return clamp_score(18.0 - (abs(value) - abs(HEAD_FORWARD_Z_SEVERE_THRESHOLD)) * 150.0)
+
+
+def score_forward_ratio_smooth(value: Optional[float]) -> int:
+    """Smooth front-view forward ratio score with 4-grade zones."""
+    if value is None:
+        return 85
+    r = abs(value)
+    if r < 0.03:
+        return clamp_score(100.0 - (r / 0.03) * 4.0)
+    if r < FORWARD_RATIO_WARNING_THRESHOLD:
+        return clamp_score(96.0 - ((r - 0.03) / (FORWARD_RATIO_WARNING_THRESHOLD - 0.03)) * 12.0)
+    if r < FORWARD_RATIO_BAD_THRESHOLD:
+        span = FORWARD_RATIO_BAD_THRESHOLD - FORWARD_RATIO_WARNING_THRESHOLD
+        return clamp_score(84.0 - ((r - FORWARD_RATIO_WARNING_THRESHOLD) / span) * 30.0)
+    if r < FORWARD_RATIO_SEVERE_THRESHOLD:
+        span = FORWARD_RATIO_SEVERE_THRESHOLD - FORWARD_RATIO_BAD_THRESHOLD
+        return clamp_score(54.0 - ((r - FORWARD_RATIO_BAD_THRESHOLD) / span) * 29.0)
+    return clamp_score(25.0 - (r - FORWARD_RATIO_SEVERE_THRESHOLD) * 110.0)
+
+
+def score_shf_smooth(value: Optional[float]) -> int:
+    """Side-view head-forward ratio score (Dunk 2004 normalized geometry)."""
+    if value is None:
+        return 85
+    if value < SHF_GRADE0_RATIO:
+        return clamp_score(100.0 - (value / SHF_GRADE0_RATIO) * 10.0)
+    if value < SHF_GRADE1_RATIO:
+        span = SHF_GRADE1_RATIO - SHF_GRADE0_RATIO
+        return clamp_score(90.0 - ((value - SHF_GRADE0_RATIO) / span) * 20.0)
+    if value < SHF_GRADE2_RATIO:
+        span = SHF_GRADE2_RATIO - SHF_GRADE1_RATIO
+        return clamp_score(70.0 - ((value - SHF_GRADE1_RATIO) / span) * 28.0)
+    if value < SHF_GRADE3_RATIO:
+        span = SHF_GRADE3_RATIO - SHF_GRADE2_RATIO
+        return clamp_score(42.0 - ((value - SHF_GRADE2_RATIO) / span) * 24.0)
+    return clamp_score(18.0 - (value - SHF_GRADE3_RATIO) * 50.0)
+
+
+def compute_fhp_grade_side(cva_deg: Optional[float], shf_ratio: Optional[float]) -> int:
+    """
+    FHP grade 0-3 for side view.
+    Takes the worse of CVA grade and SHF ratio grade.
+    Grade 0 Normal, 1 Mild, 2 Moderate, 3 Severe — per Yip 2008 CVA adapted.
+    """
+    cva_grade = 0
+    if cva_deg is not None:
+        if cva_deg < NECK_WARNING_THRESHOLD:
+            cva_grade = 3
+        elif cva_deg < NECK_NORMAL_THRESHOLD:
+            cva_grade = 2
+        elif cva_deg < NECK_GRADE0_DEG:
+            cva_grade = 1
+    shf_grade = 0
+    if shf_ratio is not None:
+        if shf_ratio > SHF_GRADE3_RATIO:
+            shf_grade = 3
+        elif shf_ratio > SHF_GRADE2_RATIO:
+            shf_grade = 2
+        elif shf_ratio > SHF_GRADE1_RATIO:
+            shf_grade = 1
+    return max(cva_grade, shf_grade)
+
+
+def compute_fhp_grade_front(head_forward_z: Optional[float], forward_ratio: Optional[float]) -> int:
+    """
+    FHP grade 0-3 for front view.
+    Takes the worse of z-depth grade and lateral ratio grade.
+    """
+    z_grade = 0
+    if head_forward_z is not None:
+        if head_forward_z < HEAD_FORWARD_Z_SEVERE_THRESHOLD:
+            z_grade = 3
+        elif head_forward_z < HEAD_FORWARD_Z_BAD_THRESHOLD:
+            z_grade = 2
+        elif head_forward_z < HEAD_FORWARD_Z_WARNING_THRESHOLD:
+            z_grade = 1
+    ratio_grade = 0
+    if forward_ratio is not None:
+        r = abs(forward_ratio)
+        if r > FORWARD_RATIO_SEVERE_THRESHOLD:
+            ratio_grade = 3
+        elif r > FORWARD_RATIO_BAD_THRESHOLD:
+            ratio_grade = 2
+        elif r > FORWARD_RATIO_WARNING_THRESHOLD:
+            ratio_grade = 1
+    return max(z_grade, ratio_grade)
+
+
 def score_inverse_threshold(value: Optional[float], normal_threshold: float, warning_threshold: float, severe_step: float) -> int:
     if value is None:
         return 70
@@ -423,8 +563,15 @@ def reset_metric_smoothing() -> None:
     _METRIC_SMOOTHER.reset()
 
 
+_FHP_FEEDBACK = {
+    1: "고개가 약간 앞으로 나와 있습니다. 턱을 살짝 당기고 귀가 어깨 위에 오도록 맞춰주세요.",
+    2: "목 정렬이 중등도로 무너졌습니다. 턱을 뒤로 당기고 가슴을 열어 경추 중립을 회복해주세요.",
+    3: "심한 거북목 자세가 감지되었습니다. 머리를 뒤로 당기고 귀가 어깨 바로 위에 오도록 정렬해주세요.",
+}
+
+
 def build_feedback_message(
-    neck_status: str,
+    fhp_grade: int,
     shoulder_status: str,
     trunk_status: str,
     neck_angle_deg: Optional[float],
@@ -433,11 +580,8 @@ def build_feedback_message(
     total_score: int,
 ) -> str:
     feedback_parts = []
-    if neck_status != "Good":
-        if neck_status == "Warning":
-            feedback_parts.append("고개가 약간 앞으로 나와 있습니다. 턱을 살짝 당겨주세요.")
-        else:
-            feedback_parts.append("거북목 자세가 감지되었습니다. 턱을 당기고 귀가 어깨 바로 위에 오도록 정렬해주세요.")
+    if fhp_grade > 0:
+        feedback_parts.append(_FHP_FEEDBACK[fhp_grade])
     if shoulder_status in ("Warning", "Needs Correction"):
         if shoulder_status == "Warning":
             feedback_parts.append("어깨 균형이 흔들리고 있습니다. 양쪽 어깨 힘을 빼고 좌우 높이를 맞춰주세요.")
@@ -503,6 +647,12 @@ CORRECTION_GUIDANCE = {
     "body": "골반 위로 가슴을 세우고 몸통을 가운데로 맞춰보세요.",
 }
 
+CORRECTION_GUIDANCE_FHP = {
+    1: "턱을 살짝 당기고 시선을 정면으로 올려 귀와 어깨 선을 맞춰주세요.",
+    2: "턱을 뒤로 당기고 가슴을 열어 경추 중립 위치를 회복해주세요.",
+    3: "머리를 뒤로 당기고 귀가 어깨 바로 위에 오도록 정렬하세요. 가슴을 위로 끌어올린다는 느낌으로 자세를 세워주세요.",
+}
+
 
 def select_correction(components):
     severity = {"Good": 0, "Warning": 1, "Needs Correction": 2}
@@ -523,11 +673,16 @@ def build_api_result(metrics: PostureMetrics) -> dict:
 
     measurement_ok = metrics.visibility_ok and metrics.neck_angle_deg is not None and metrics.upper_body_tilt_deg is not None
     target = metrics.correction_target if measurement_ok else None
+    if target == "neck":
+        correction_message = CORRECTION_GUIDANCE_FHP.get(metrics.fhp_grade, CORRECTION_GUIDANCE["neck"])
+    else:
+        correction_message = CORRECTION_GUIDANCE.get(target, "")
     return {
         "has_pose": True,
         "correction_target": target,
-        "correction_message": CORRECTION_GUIDANCE.get(target, ""),
+        "correction_message": correction_message,
         "status": metrics.classification,
+        "fhp_grade": int(metrics.fhp_grade),
         "turtle_neck": bool(metrics.turtle_neck),
         "neck_angle_deg": neck_angle_deg,
         "shoulder_tilt_deg": shoulder_tilt_deg,
@@ -728,37 +883,23 @@ def compute_metrics(
         shoulder_tilt_deg = shoulder_tilt_deg or 0.0
         asymmetry_deg = asymmetry_deg or 0.0
 
-    head_forward_z_status = classify_head_forward_z(head_forward_offset_z)
-    forward_ratio_status = classify_forward_ratio(forward_ratio)
-    angle_status = classify_metric(neck_angle_deg, NECK_NORMAL_THRESHOLD, NECK_WARNING_THRESHOLD, higher_is_better=True)
-    primary_neck_status = combine_statuses(head_forward_z_status, forward_ratio_status)
-    neck_status = primary_neck_status if primary_neck_status != "Good" else ("Warning" if angle_status == "Needs Correction" else angle_status)
-    turtle_neck = primary_neck_status != "Good"
+    # FHP grade + smooth neck score (Yip 2008 CVA grade framework)
+    if view_mode == "side" and reference_side is not None:
+        # Side view: CVA is geometrically direct; SHF ratio is secondary corroboration
+        fhp_grade = compute_fhp_grade_side(neck_angle_deg, side_head_forward_ratio)
+        neck_cva_score = score_cva_smooth(neck_angle_deg)
+        neck_shf_score = score_shf_smooth(side_head_forward_ratio)
+        neck_score = clamp_score(0.65 * neck_cva_score + 0.35 * neck_shf_score)
+    else:
+        # Front view: z-depth and lateral ratio are primary; CVA proxy is weaker
+        fhp_grade = compute_fhp_grade_front(head_forward_offset_z, forward_ratio)
+        neck_z_score = score_head_forward_z_smooth(head_forward_offset_z)
+        neck_ratio_score = score_forward_ratio_smooth(forward_ratio)
+        neck_cva_score = score_cva_smooth(neck_angle_deg)
+        neck_score = clamp_score(0.40 * neck_z_score + 0.40 * neck_ratio_score + 0.20 * neck_cva_score)
 
-    head_forward_z_score = score_head_forward_z(head_forward_offset_z)
-    forward_ratio_score = score_forward_ratio(forward_ratio)
-    angle_score = score_cva(neck_angle_deg)
-    neck_base_score = clamp_score(
-        (head_forward_z_score * 0.45)
-        + (forward_ratio_score * 0.45)
-        + (angle_score * 0.10)
-    )
-    head_forward_penalty = 0
-    if head_forward_offset_z is not None:
-        if head_forward_offset_z < -0.05:
-            head_forward_penalty += 25
-        elif head_forward_offset_z < -0.03:
-            head_forward_penalty += 15
-        elif head_forward_offset_z < -0.02:
-            head_forward_penalty += 8
-    z_bad = head_forward_z_status == "Needs Correction"
-    ratio_bad = forward_ratio_status == "Needs Correction"
-    if z_bad and ratio_bad:
-        head_forward_penalty += 15
-    elif z_bad or ratio_bad:
-        head_forward_penalty += 6
-    neck_score = clamp_score(neck_base_score - head_forward_penalty)
-    neck_score = soften_penalty(neck_score, NECK_PENALTY_STRENGTH)
+    turtle_neck = fhp_grade >= 1
+    neck_status = _FHP_GRADE_STATUS[fhp_grade]
     shoulder_score = score_inverse_threshold(
         shoulder_tilt_deg,
         SHOULDER_NORMAL_THRESHOLD,
@@ -791,7 +932,7 @@ def compute_metrics(
         corrections.append(("shoulder", shoulder_status, shoulder_score, TOTAL_SCORE_WEIGHTS["shoulder"]))
     classification = classify_total_score(total_score)
     feedback_message = build_feedback_message(
-        neck_status,
+        fhp_grade,
         shoulder_status,
         trunk_status,
         neck_angle_deg,
@@ -824,6 +965,7 @@ def compute_metrics(
         shoulder_score=shoulder_score,
         trunk_score=trunk_score,
         tracking_score=tracking_score,
+        fhp_grade=fhp_grade,
         turtle_neck_score=turtle_neck_score,
         turtle_neck=turtle_neck,
         total_score=total_score,
@@ -859,6 +1001,7 @@ def analyze_landmarks(frame, results, smoother):
             "correction_target": None,
             "correction_message": "",
             "status": "Warning",
+            "fhp_grade": 0,
             "turtle_neck": False,
             "neck_angle_deg": 0.0,
             "shoulder_tilt_deg": 0.0,
