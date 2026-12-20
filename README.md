@@ -15,8 +15,41 @@ Select **데모 보기** (View demo) from the dashboard to explore sample data w
 
 ---
 
+## Research & Publication
+
+This project was presented at the **KAICTS 2026 Spring Conference** (Korea Artificial-Intelligence Convergence Technology Society) and received the **Outstanding Presentation Paper Award**.
+
+> J. Choi, K. Kang, J. Son, S. Lee, "MediaPipe와 다각도 정량 지표를 활용한 실시간 AI 자세 교정 시스템 연구" (A Real-Time AI Posture Correction System Using MediaPipe and Multi-Angle Quantitative Metrics), *Proc. KAICTS 2026 Spring Conference*, May 30, 2026. (in Korean)
+
+[![Presentation video](https://img.youtube.com/vi/OlMxZkg4apM/hqdefault.jpg)](https://youtu.be/OlMxZkg4apM)
+
+**Results reported in the paper** (pilot test, 60 trials: 20 upright · 20 forward-head · 20 response-time)
+
+| Method | Accuracy | False positive rate | Latency |
+|---|---|---|---|
+| CVA angle only | 70% | 20% | 668 ms |
+| Without smoothing | 65% | 20% | 591 ms |
+| **Proposed (combined metrics + smoothing)** | **80%** | **10%** | 814 ms |
+
+The paper version combined the CVA angle with Z-axis head depth and the X-axis ear-to-shoulder ratio, and smoothed values with EMA (α = 0.55) and a 5-frame rolling mean. The code has since been extended with WebSocket streaming and personal baseline calibration.
+
+This work was supported by the SW-Centered University Program of the Ministry of Science and ICT and IITP (2021-0-01393).
+
+## Team
+
+| Member | Role |
+|---|---|
+| **Kyungmin Kang** | Lead developer: backend (FastAPI, MediaPipe, scoring), frontend, ongoing refactoring |
+| **Jeongyeon Choi** | Team lead: planning, clinical posture research and threshold rationale, API design guideline, paper (first author), conference presentation, presentation video script and narration |
+| **Jieun Son** | Responsive layout and UI, experiment metric recording |
+| **Seonghyeon Lee** | Angle calculation algorithm, posture classification logic, alert module |
+
+---
+
 ## Table of Contents
 
+- [Research & Publication](#research--publication)
+- [Team](#team)
 - [Architecture Overview](#architecture-overview)
 - [Key Features](#key-features)
 - [Technology Stack](#technology-stack)
