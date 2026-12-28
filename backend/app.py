@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from mediapipe_util import create_pose_landmarker, default_model_path, detect_pose
-from posture import MetricSmoother, analyze_landmarks, analyze_posture
+from posture import MetricSmoother, analyze_landmarks, analyze_posture, parse_baselines
 
 logging.basicConfig(
     level=logging.INFO,
@@ -65,6 +65,7 @@ async def analyze(file: UploadFile = File(...)):
 async def analyze_websocket(websocket: WebSocket):
     await websocket.accept()
     smoother = MetricSmoother()
+    baselines = {}
     client = websocket.client
     logger.info("WS 연결됨: %s", client)
     frame_count = 0
@@ -81,13 +82,18 @@ async def analyze_websocket(websocket: WebSocket):
                 if image_data is not None and len(image_data) > MAX_WS_FRAME_BYTES:
                     raise ValueError("frame_too_large")
                 if image_data is None:
-                    image_data = read_legacy_message(event.get("text"))
+                    message = read_text_message(event.get("text"))
+                    if message.get("type") == "baseline":
+                        baselines = parse_baselines(message.get("profiles"))
+                        smoother.reset()
+                        continue
+                    image_data = message.get("image")
                 if not image_data:
                     raise ValueError("empty_image_payload")
                 if landmarker is None:
                     landmarker = await run_in_threadpool(create_pose_landmarker, str(default_model_path()))
                 timestamp_ms = max(timestamp_ms + 1, time.monotonic_ns() // 1_000_000)
-                result = await run_in_threadpool(analyze_stream_frame, image_data, smoother, landmarker, timestamp_ms)
+                result = await run_in_threadpool(analyze_stream_frame, image_data, smoother, landmarker, timestamp_ms, baselines)
                 frame_count += 1
                 if frame_count % 20 == 1:
                     logger.info("WS frame %s: %s", frame_count, result["timings_ms"])
@@ -108,20 +114,20 @@ def analyze_upload(payload: bytes):
     return analyze_posture(decode_image_bytes(payload))
 
 
-def read_legacy_message(raw_message):
+def read_text_message(raw_message):
     try:
         message = json.loads(raw_message) if raw_message is not None else None
     except json.JSONDecodeError:
         raise ValueError("invalid_json") from None
-    if message is None:
+    if not isinstance(message, dict):
         raise ValueError("invalid_json")
-    image = message.get("image") if isinstance(message, dict) else None
+    image = message.get("image")
     if image is not None and not isinstance(image, str):
         raise ValueError("invalid_image_payload")
-    return image
+    return message
 
 
-def analyze_stream_frame(image_data, smoother, landmarker, timestamp_ms):
+def analyze_stream_frame(image_data, smoother, landmarker, timestamp_ms, baselines=None):
     started = time.perf_counter()
     frame = decode_frame(image_data) if isinstance(image_data, bytes) else decode_base64_image(image_data)
     if frame is None:
@@ -129,7 +135,7 @@ def analyze_stream_frame(image_data, smoother, landmarker, timestamp_ms):
     decoded = time.perf_counter()
     landmarks = detect_pose(landmarker, frame, timestamp_ms)
     inferred = time.perf_counter()
-    result = analyze_landmarks(frame, landmarks, smoother)
+    result = analyze_landmarks(frame, landmarks, smoother, baselines)
     result["timings_ms"] = {
         "decode": round((decoded - started) * 1000, 2),
         "inference": round((inferred - decoded) * 1000, 2),

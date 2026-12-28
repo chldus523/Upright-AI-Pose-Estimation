@@ -54,7 +54,7 @@ flowchart TB
         health["GET /health"]
         decode["OpenCV image decoding"]
         pose["MediaPipe Pose Landmarker<br/>33 pose landmarks"]
-        model["pose_landmarker_lite.task"]
+        model["pose_landmarker_full.task"]
         scoring["posture.py + angle.py<br/>Posture metrics, score, status, feedback"]
 
         ws --> decode
@@ -159,7 +159,8 @@ upright/
 │       └── images/            # Posture comparison images
 │
 ├── model_assets/
-│   └── pose_landmarker_lite.task   # Default MediaPipe model
+│   ├── pose_landmarker_lite.task   # Comparison model
+│   └── pose_landmarker_full.task   # Default MediaPipe model
 ├── run.bat                     # Windows launcher
 └── .venv/                      # Python virtual environment
 ```
@@ -170,8 +171,8 @@ upright/
 
 ### Model File
 
-The app uses the bundled `model_assets/pose_landmarker_lite.task` file by default.
-If `backend/model_assets/pose_landmarker_lite.task` exists, the app uses that file first.
+The app uses the bundled `model_assets/pose_landmarker_full.task` file by default.
+If `backend/model_assets/pose_landmarker_full.task` exists, the app uses that file first.
 
 If you are updating an existing virtual environment, reinstall `backend/requirements.txt` using the manual installation command below. It includes Uvicorn's WebSocket dependencies.
 
@@ -366,9 +367,9 @@ Restart the backend if the health check fails.
 
 ---
 
-### Missing `pose_landmarker_lite.task`
+### Missing `pose_landmarker_full.task`
 
-Restore `model_assets/pose_landmarker_lite.task` in the repository root and retry the analysis.
+Restore `model_assets/pose_landmarker_full.task` in the repository root and retry the analysis.
 
 ---
 

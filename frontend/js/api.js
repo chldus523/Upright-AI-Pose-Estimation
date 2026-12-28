@@ -60,6 +60,9 @@ function mapBackendPayload(payload) {
     Number.isFinite(payload.shoulder_tilt_deg);
   return {
     status: measured ? normalizeBackendStatus(payload.status) : "Unavailable",
+    calibrated: measured && payload.calibrated === true,
+    head_forward_z: measured ? payload.head_forward_z : null,
+    forward_ratio: measured ? payload.forward_ratio : null,
     fhp_grade: measured ? payload.fhp_grade : null,
     total_score: measured ? payload.total_score : null,
     neck_angle: measured ? payload.neck_angle_deg : null,
