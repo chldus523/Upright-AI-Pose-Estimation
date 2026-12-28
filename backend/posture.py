@@ -94,14 +94,14 @@ class PostureMetrics:
     head_forward_offset_z: Optional[float]
     forward_ratio: Optional[float]
     side_head_forward_ratio: Optional[float]
-    neck_score: int
-    shoulder_score: int
-    trunk_score: int
+    neck_score: Optional[int]
+    shoulder_score: Optional[int]
+    trunk_score: Optional[int]
     tracking_score: int
-    fhp_grade: int
+    fhp_grade: Optional[int]
     turtle_neck_score: Optional[int]
-    turtle_neck: bool
-    total_score: int
+    turtle_neck: Optional[bool]
+    total_score: Optional[int]
     classification: str
     feedback_message: str
     visibility_ok: bool
@@ -162,13 +162,17 @@ _METRIC_SMOOTHER = MetricSmoother()
 
 
 def to_point(landmark, width: int, height: int) -> Point:
-    return Point(
-        x=int(landmark.x * width),
-        y=int(landmark.y * height),
-        z=float(landmark.z),
-        visibility=float(getattr(landmark, "visibility", 0.0))
-        if 0 <= landmark.x <= 1 and 0 <= landmark.y <= 1 else 0.0,
-    )
+    coords = [getattr(landmark, key, None) for key in ("x", "y", "z")]
+    if any(value is None or not math.isfinite(value) for value in coords):
+        return Point(x=0, y=0, z=0.0, visibility=0.0)
+    x, y, z = coords
+    visibility = getattr(landmark, "visibility", None) or 0.0
+    presence = getattr(landmark, "presence", None)
+    if presence is not None and not (VISIBILITY_THRESHOLD <= presence <= 1):
+        visibility = 0.0
+    if not (0 <= visibility <= 1 and 0 <= x <= 1 and 0 <= y <= 1):
+        visibility = 0.0
+    return Point(x=int(x * width), y=int(y * height), z=float(z), visibility=visibility)
 
 
 def penalty_from_thresholds(value: float, thresholds, penalties) -> int:
@@ -223,7 +227,9 @@ def adjust_shoulder_points(points: Dict[str, Point]) -> Dict[str, Point]:
         hip_name = f"{side}_hip"
         shoulder = adjusted_points[shoulder_name]
         hip = adjusted_points[hip_name]
-        torso_height = abs(hip.y - shoulder.y)
+        if hip.y <= shoulder.y or hip.visibility < VISIBILITY_THRESHOLD:
+            continue
+        torso_height = hip.y - shoulder.y
         lift_px = max(SHOULDER_Y_LIFT_MIN_PX, int(round(torso_height * SHOULDER_Y_LIFT_RATIO)))
         adjusted_points[shoulder_name] = Point(
             x=shoulder.x,
@@ -256,27 +262,20 @@ def vertical_deviation_degrees(start: Point, end: Point) -> Optional[float]:
 
 def horizontal_angle_degrees(start: Point, end: Point) -> Optional[float]:
     dx = abs(end.x - start.x)
-    dy = abs(end.y - start.y)
-    if dx == 0 and dy == 0:
+    dy = start.y - end.y
+    if dy <= 0:
         return None
     return math.degrees(math.atan2(dy, max(dx, 1e-6)))
 
 
 def pick_reference_side(points: Dict[str, Point]) -> Optional[str]:
-    left = (
-        points["left_ear"].visibility,
-        points["left_shoulder"].visibility,
-        points["left_elbow"].visibility,
-        points["left_wrist"].visibility,
-    )
-    right = (
-        points["right_ear"].visibility,
-        points["right_shoulder"].visibility,
-        points["right_elbow"].visibility,
-        points["right_wrist"].visibility,
-    )
-    best_side, visibility = ("left", left) if sum(left) >= sum(right) else ("right", right)
-    return None if all(value < VISIBILITY_THRESHOLD for value in visibility) else best_side
+    candidates = {}
+    for side in ("left", "right"):
+        joints = [points[f"{side}_{name}"] for name in ("ear", "shoulder", "hip")]
+        confidence = [joint.visibility for joint in joints]
+        if min(confidence) >= VISIBILITY_THRESHOLD and joints[0].y < joints[1].y < joints[2].y:
+            candidates[side] = (min(confidence), sum(confidence))
+    return max(candidates, key=candidates.get, default=None)
 
 
 def detect_view_mode(points: Dict[str, Point], reference_side: Optional[str]) -> Tuple[str, float]:
@@ -432,12 +431,16 @@ def score_shf_smooth(value: Optional[float]) -> int:
     return clamp_score(18.0 - (value - SHF_GRADE3_RATIO) * 50.0)
 
 
-def compute_fhp_grade_side(cva_deg: Optional[float], shf_ratio: Optional[float]) -> int:
+def compute_fhp_grade_side(cva_deg: Optional[float], shf_ratio: Optional[float]) -> Optional[int]:
     """
     FHP grade 0-3 for side view.
     Takes the worse of CVA grade and SHF ratio grade.
     Grade 0 Normal, 1 Mild, 2 Moderate, 3 Severe — per Yip 2008 CVA adapted.
     """
+    if cva_deg is None and shf_ratio is None:
+        return None
+    if any(v is not None and not math.isfinite(v) for v in (cva_deg, shf_ratio)):
+        return None
     cva_grade = 0
     if cva_deg is not None:
         if cva_deg < NECK_WARNING_THRESHOLD:
@@ -457,29 +460,17 @@ def compute_fhp_grade_side(cva_deg: Optional[float], shf_ratio: Optional[float])
     return max(cva_grade, shf_grade)
 
 
-def compute_fhp_grade_front(head_forward_z: Optional[float], forward_ratio: Optional[float]) -> int:
-    """
-    FHP grade 0-3 for front view.
-    Takes the worse of z-depth grade and lateral ratio grade.
-    """
-    z_grade = 0
-    if head_forward_z is not None:
-        if head_forward_z < HEAD_FORWARD_Z_SEVERE_THRESHOLD:
-            z_grade = 3
-        elif head_forward_z < HEAD_FORWARD_Z_BAD_THRESHOLD:
-            z_grade = 2
-        elif head_forward_z < HEAD_FORWARD_Z_WARNING_THRESHOLD:
-            z_grade = 1
-    ratio_grade = 0
-    if forward_ratio is not None:
-        r = abs(forward_ratio)
-        if r > FORWARD_RATIO_SEVERE_THRESHOLD:
-            ratio_grade = 3
-        elif r > FORWARD_RATIO_BAD_THRESHOLD:
-            ratio_grade = 2
-        elif r > FORWARD_RATIO_WARNING_THRESHOLD:
-            ratio_grade = 1
-    return max(z_grade, ratio_grade)
+def compute_fhp_grade_front(head_forward_z: Optional[float], forward_ratio=None) -> Optional[int]:
+    """The legacy second argument measures lateral displacement, not depth."""
+    if head_forward_z is None or not math.isfinite(head_forward_z):
+        return None
+    if head_forward_z < HEAD_FORWARD_Z_SEVERE_THRESHOLD:
+        return 3
+    if head_forward_z < HEAD_FORWARD_Z_BAD_THRESHOLD:
+        return 2
+    if head_forward_z < HEAD_FORWARD_Z_WARNING_THRESHOLD:
+        return 1
+    return 0
 
 
 def score_inverse_threshold(value: Optional[float], normal_threshold: float, warning_threshold: float, severe_step: float) -> int:
@@ -664,15 +655,31 @@ def select_correction(components):
     return max(candidates, key=lambda item: item[:2], default=(0, 0, None))[2]
 
 
-def build_api_result(metrics: PostureMetrics) -> dict:
-    neck_angle_deg = round(float(metrics.neck_angle_deg or 0.0), 2)
-    shoulder_tilt_deg = round(float(metrics.shoulder_tilt_deg or 0.0), 2)
-    upper_body_tilt_deg = round(float(metrics.upper_body_tilt_deg or 0.0), 2)
-    head_forward_z = round(float(metrics.head_forward_offset_z or 0.0), 4)
-    forward_ratio = round(float(metrics.forward_ratio or 0.0), 4)
+UNAVAILABLE_MESSAGE = "귀와 어깨, 골반이 화면에 보이도록 카메라 각도와 거리를 조정해주세요."
 
-    measurement_ok = metrics.visibility_ok and metrics.neck_angle_deg is not None and metrics.upper_body_tilt_deg is not None
-    target = metrics.correction_target if measurement_ok else None
+
+def build_api_result(metrics: Optional[PostureMetrics]) -> dict:
+    if metrics is None or metrics.fhp_grade is None:
+        return {
+            "has_pose": metrics is not None,
+            "status": "Unavailable",
+            "measurement_ok": False,
+            "visibility_ok": bool(metrics and metrics.visibility_ok),
+            "shoulder_measurement_ok": False,
+            "forward_head_measurement_ok": False,
+            "fhp_grade": None, "turtle_neck": None,
+            "neck_angle_deg": None, "shoulder_tilt_deg": None, "upper_body_tilt_deg": None,
+            "head_forward_z": None, "forward_ratio": None,
+            "total_score": None, "neck_score": None, "shoulder_score": None, "trunk_score": None,
+            "correction_target": None, "correction_message": "",
+            "feedback_message": UNAVAILABLE_MESSAGE,
+            "view_mode": metrics.view_mode if metrics else "unknown",
+            "mode_confidence": round(metrics.mode_confidence, 3) if metrics else 0.0,
+            "tracking_score": metrics.tracking_score if metrics else 0,
+            "coordinates": {},
+        }
+
+    target = metrics.correction_target
     if target == "neck":
         correction_message = CORRECTION_GUIDANCE_FHP.get(metrics.fhp_grade, CORRECTION_GUIDANCE["neck"])
     else:
@@ -684,18 +691,18 @@ def build_api_result(metrics: PostureMetrics) -> dict:
         "status": metrics.classification,
         "fhp_grade": int(metrics.fhp_grade),
         "turtle_neck": bool(metrics.turtle_neck),
-        "neck_angle_deg": neck_angle_deg,
-        "shoulder_tilt_deg": shoulder_tilt_deg,
-        "upper_body_tilt_deg": upper_body_tilt_deg,
-        "head_forward_z": head_forward_z,
-        "forward_ratio": forward_ratio,
+        "neck_angle_deg": round(metrics.neck_angle_deg, 2),
+        "shoulder_tilt_deg": round(metrics.shoulder_tilt_deg, 2) if metrics.shoulder_measurement_ok else None,
+        "upper_body_tilt_deg": round(metrics.upper_body_tilt_deg, 2),
+        "head_forward_z": round(metrics.head_forward_offset_z, 4),
+        "forward_ratio": round(metrics.forward_ratio, 4) if metrics.forward_ratio is not None else None,
         "total_score": int(metrics.total_score),
         "neck_score": int(metrics.neck_score),
-        "shoulder_score": int(metrics.shoulder_score),
+        "shoulder_score": metrics.shoulder_score,
         "trunk_score": int(metrics.trunk_score),
         "feedback_message": metrics.feedback_message,
         "visibility_ok": bool(metrics.visibility_ok),
-        "measurement_ok": measurement_ok,
+        "measurement_ok": True,
         "shoulder_measurement_ok": metrics.shoulder_measurement_ok,
         "forward_head_measurement_ok": bool(metrics.forward_head_measurement_ok),
         "view_mode": metrics.view_mode,
@@ -714,14 +721,15 @@ def compute_metrics(
     *,
     smoother: Optional[MetricSmoother] = None,
 ) -> Optional[PostureMetrics]:
-    if not pose_landmarks:
-        return None
-
     landmarks = (
         pose_landmarks.landmark
         if hasattr(pose_landmarks, "landmark")
         else pose_landmarks
     )
+    if not landmarks or len(landmarks) <= max(landmark_indexes.values()) or min(frame_width, frame_height) <= 0:
+        if smoother is not None:
+            smoother.reset()
+        return None
     points = {
         name: to_point(landmarks[index], frame_width, frame_height)
         for name, index in landmark_indexes.items()
@@ -744,7 +752,10 @@ def compute_metrics(
             "left_hip",
             "right_hip",
         )
-    ) and reference_side is not None and face_center is not None
+    ) and face_center is not None and all(
+        points[f"{side}_ear"].y < points[f"{side}_shoulder"].y < points[f"{side}_hip"].y
+        for side in ("left", "right")
+    ) and points["left_shoulder"].x != points["right_shoulder"].x
     side_visibility_ok = reference_side is not None and all(
         points[f"{reference_side}_{name}"].visibility >= VISIBILITY_THRESHOLD
         for name in ("ear", "shoulder", "hip")
@@ -794,19 +805,9 @@ def compute_metrics(
         ear_shoulder_ratio = sum(ratio_candidates) / len(ratio_candidates) if ratio_candidates else None
         neck_angle_deg = sum(cva_candidates) / len(cva_candidates) if cva_candidates else None
         cva_proxy_deg = neck_angle_deg
-        forward_head_measurement_ok = (
-            points["nose"].visibility >= VISIBILITY_THRESHOLD
-            and points["left_ear"].visibility >= VISIBILITY_THRESHOLD
-            and points["right_ear"].visibility >= VISIBILITY_THRESHOLD
-            and points["left_shoulder"].visibility >= VISIBILITY_THRESHOLD
-            and points["right_shoulder"].visibility >= VISIBILITY_THRESHOLD
-        )
+        forward_head_measurement_ok = frontal_visibility_ok
         if forward_head_measurement_ok:
             head_forward_offset_z = points["nose"].z - shoulder_mid.z
-            ear_mid_x = (points["left_ear"].x + points["right_ear"].x) / 2.0
-            shoulder_mid_x = (points["left_shoulder"].x + points["right_shoulder"].x) / 2.0
-            shoulder_width = max(abs(points["left_shoulder"].x - points["right_shoulder"].x), 1.0)
-            forward_ratio = (ear_mid_x - shoulder_mid_x) / shoulder_width
         required_names = (
             "nose",
             "left_eye",
@@ -855,16 +856,19 @@ def compute_metrics(
     )
 
     tracking_score = max(0, 100 - low_visibility_count * TRACKING_SCORE_STEP)
+    if not required_names:
+        tracking_score = 0
     if forward_head_measurement_ok:
         tracking_score = min(100, tracking_score + TRACKING_SCORE_FHP_BONUS)
 
-    shoulder_measurement_ok = all(
+    shoulder_measurement_ok = points["left_shoulder"].x != points["right_shoulder"].x and all(
         points[name].visibility >= VISIBILITY_THRESHOLD
         for name in ("left_shoulder", "right_shoulder")
     )
-    if smoother is not None and not visibility_ok:
+    measurement_ok = visibility_ok and neck_angle_deg is not None and upper_body_tilt_deg is not None
+    if smoother is not None and not measurement_ok:
         smoother.reset()
-    if smoother is not None and visibility_ok:
+    if smoother is not None and measurement_ok:
         (
             neck_angle_deg,
             shoulder_tilt_deg,
@@ -883,63 +887,65 @@ def compute_metrics(
         shoulder_tilt_deg = shoulder_tilt_deg or 0.0
         asymmetry_deg = asymmetry_deg or 0.0
 
-    # FHP grade + smooth neck score (Yip 2008 CVA grade framework)
-    if view_mode == "side" and reference_side is not None:
-        # Side view: CVA is geometrically direct; SHF ratio is secondary corroboration
-        fhp_grade = compute_fhp_grade_side(neck_angle_deg, side_head_forward_ratio)
-        neck_cva_score = score_cva_smooth(neck_angle_deg)
-        neck_shf_score = score_shf_smooth(side_head_forward_ratio)
-        neck_score = clamp_score(0.65 * neck_cva_score + 0.35 * neck_shf_score)
+    if not measurement_ok:
+        fhp_grade = turtle_neck = turtle_neck_score = None
+        neck_score = shoulder_score = trunk_score = total_score = None
+        classification = "Unavailable"
+        feedback_message = UNAVAILABLE_MESSAGE
+        corrections = []
+    elif view_mode == "side":
+        side_head_forward_ratio = forward_ratio
+        fhp_grade = compute_fhp_grade_side(neck_angle_deg, forward_ratio)
+        neck_score = clamp_score(
+            0.65 * score_cva_smooth(neck_angle_deg) + 0.35 * score_shf_smooth(forward_ratio)
+        )
     else:
-        # Front view: z-depth and lateral ratio are primary; CVA proxy is weaker
-        fhp_grade = compute_fhp_grade_front(head_forward_offset_z, forward_ratio)
-        neck_z_score = score_head_forward_z_smooth(head_forward_offset_z)
-        neck_ratio_score = score_forward_ratio_smooth(forward_ratio)
-        neck_cva_score = score_cva_smooth(neck_angle_deg)
-        neck_score = clamp_score(0.40 * neck_z_score + 0.40 * neck_ratio_score + 0.20 * neck_cva_score)
+        fhp_grade = compute_fhp_grade_front(head_forward_offset_z)
+        neck_score = score_head_forward_z_smooth(head_forward_offset_z)
 
-    turtle_neck = fhp_grade >= 1
-    neck_status = _FHP_GRADE_STATUS[fhp_grade]
-    shoulder_score = score_inverse_threshold(
-        shoulder_tilt_deg,
-        SHOULDER_NORMAL_THRESHOLD,
-        SHOULDER_WARNING_THRESHOLD,
-        severe_step=3.0,
-    )
-    trunk_score = score_inverse_threshold(
-        upper_body_tilt_deg,
-        TRUNK_NORMAL_THRESHOLD,
-        TRUNK_WARNING_THRESHOLD,
-        severe_step=2.5,
-    )
-    turtle_neck_score = neck_score if forward_head_measurement_ok else None
+    if measurement_ok:
+        turtle_neck = fhp_grade >= 1
+        neck_status = _FHP_GRADE_STATUS[fhp_grade]
+        shoulder_score = score_inverse_threshold(
+            shoulder_tilt_deg,
+            SHOULDER_NORMAL_THRESHOLD,
+            SHOULDER_WARNING_THRESHOLD,
+            severe_step=3.0,
+        )
+        trunk_score = score_inverse_threshold(
+            upper_body_tilt_deg,
+            TRUNK_NORMAL_THRESHOLD,
+            TRUNK_WARNING_THRESHOLD,
+            severe_step=2.5,
+        )
+        turtle_neck_score = neck_score if forward_head_measurement_ok else None
 
-    components = [(neck_score, TOTAL_SCORE_WEIGHTS["neck"]), (trunk_score, TOTAL_SCORE_WEIGHTS["trunk"])]
-    if shoulder_measurement_ok:
-        components.append((shoulder_score, TOTAL_SCORE_WEIGHTS["shoulder"]))
-    total_score = weighted_score(components)
-    total_score = rebalance_high_end_score(total_score)
-    shoulder_status = classify_metric(
-        shoulder_tilt_deg if shoulder_measurement_ok else None,
-        SHOULDER_NORMAL_THRESHOLD, SHOULDER_WARNING_THRESHOLD, higher_is_better=False,
-    )
-    trunk_status = classify_metric(upper_body_tilt_deg, TRUNK_NORMAL_THRESHOLD, TRUNK_WARNING_THRESHOLD, higher_is_better=False)
-    corrections = [
-        ("neck", neck_status, neck_score, TOTAL_SCORE_WEIGHTS["neck"]),
-        ("body", trunk_status, trunk_score, TOTAL_SCORE_WEIGHTS["trunk"]),
-    ]
-    if shoulder_measurement_ok:
-        corrections.append(("shoulder", shoulder_status, shoulder_score, TOTAL_SCORE_WEIGHTS["shoulder"]))
-    classification = classify_total_score(total_score)
-    feedback_message = build_feedback_message(
-        fhp_grade,
-        shoulder_status,
-        trunk_status,
-        neck_angle_deg,
-        shoulder_tilt_deg,
-        upper_body_tilt_deg,
-        total_score,
-    )
+        components = [(neck_score, TOTAL_SCORE_WEIGHTS["neck"]), (trunk_score, TOTAL_SCORE_WEIGHTS["trunk"])]
+        if shoulder_measurement_ok:
+            components.append((shoulder_score, TOTAL_SCORE_WEIGHTS["shoulder"]))
+        total_score = weighted_score(components)
+        total_score = rebalance_high_end_score(total_score)
+        shoulder_status = classify_metric(
+            shoulder_tilt_deg if shoulder_measurement_ok else None,
+            SHOULDER_NORMAL_THRESHOLD, SHOULDER_WARNING_THRESHOLD, higher_is_better=False,
+        )
+        trunk_status = classify_metric(upper_body_tilt_deg, TRUNK_NORMAL_THRESHOLD, TRUNK_WARNING_THRESHOLD, higher_is_better=False)
+        corrections = [
+            ("neck", neck_status, neck_score, TOTAL_SCORE_WEIGHTS["neck"]),
+            ("body", trunk_status, trunk_score, TOTAL_SCORE_WEIGHTS["trunk"]),
+        ]
+        if shoulder_measurement_ok:
+            corrections.append(("shoulder", shoulder_status, shoulder_score, TOTAL_SCORE_WEIGHTS["shoulder"]))
+        classification = classify_total_score(total_score)
+        feedback_message = build_feedback_message(
+            fhp_grade,
+            shoulder_status,
+            trunk_status,
+            neck_angle_deg,
+            shoulder_tilt_deg,
+            upper_body_tilt_deg,
+            total_score,
+        )
     return PostureMetrics(
         view_mode=view_mode,
         mode_source=mode_source,
@@ -962,7 +968,7 @@ def compute_metrics(
         forward_ratio=forward_ratio,
         side_head_forward_ratio=side_head_forward_ratio,
         neck_score=neck_score,
-        shoulder_score=shoulder_score,
+        shoulder_score=shoulder_score if measurement_ok and shoulder_measurement_ok else None,
         trunk_score=trunk_score,
         tracking_score=tracking_score,
         fhp_grade=fhp_grade,
@@ -972,8 +978,8 @@ def compute_metrics(
         classification=classification,
         feedback_message=feedback_message,
         visibility_ok=visibility_ok,
-        forward_head_measurement_ok=forward_head_measurement_ok,
-        shoulder_measurement_ok=shoulder_measurement_ok,
+        forward_head_measurement_ok=measurement_ok,
+        shoulder_measurement_ok=measurement_ok and shoulder_measurement_ok,
         correction_target=select_correction(corrections),
     )
 
@@ -993,32 +999,6 @@ def analyze_landmarks(frame, results, smoother):
         landmark_indexes=POSE_LANDMARKS,
         smoother=smoother,
     )
-    if metrics is None:
-        if smoother is not None:
-            smoother.reset()
-        return {
-            "has_pose": False,
-            "correction_target": None,
-            "correction_message": "",
-            "status": "Warning",
-            "fhp_grade": 0,
-            "turtle_neck": False,
-            "neck_angle_deg": 0.0,
-            "shoulder_tilt_deg": 0.0,
-            "upper_body_tilt_deg": 0.0,
-            "head_forward_z": 0.0,
-            "forward_ratio": 0.0,
-            "total_score": 0,
-            "feedback_message": "상체가 화면 안에 충분히 보이도록 카메라 각도와 거리를 조정해주세요.",
-            "visibility_ok": False,
-            "measurement_ok": False,
-            "shoulder_measurement_ok": False,
-            "forward_head_measurement_ok": False,
-            "view_mode": "unknown",
-            "mode_confidence": 0.0,
-            "tracking_score": 0,
-            "coordinates": {},
-        }
     return build_api_result(metrics)
 
 

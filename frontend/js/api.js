@@ -53,19 +53,25 @@ function normalizeBackendStatus(status) {
 }
 
 function mapBackendPayload(payload) {
+  var measured = payload.measurement_ok !== false && payload.has_pose !== false &&
+    payload.forward_head_measurement_ok !== false && Boolean(payload.visibility_ok) &&
+    [payload.total_score, payload.neck_angle_deg, payload.upper_body_tilt_deg].every(Number.isFinite);
+  var shoulderMeasured = measured && payload.shoulder_measurement_ok !== false &&
+    Number.isFinite(payload.shoulder_tilt_deg);
   return {
-    status: normalizeBackendStatus(payload.status),
-    total_score: Number(payload.total_score || 0),
-    neck_angle: Number(payload.neck_angle_deg || 0),
-    shoulder_tilt: payload.shoulder_measurement_ok === false ? null : Number(payload.shoulder_tilt_deg || 0),
-    body_tilt: Number(payload.upper_body_tilt_deg || 0),
+    status: measured ? normalizeBackendStatus(payload.status) : "Unavailable",
+    fhp_grade: measured ? payload.fhp_grade : null,
+    total_score: measured ? payload.total_score : null,
+    neck_angle: measured ? payload.neck_angle_deg : null,
+    shoulder_tilt: shoulderMeasured ? payload.shoulder_tilt_deg : null,
+    body_tilt: measured ? payload.upper_body_tilt_deg : null,
     feedback: payload.feedback_message || "",
-    correction_target: payload.correction_target,
-    correction_message: payload.correction_message || "",
+    correction_target: measured ? payload.correction_target : null,
+    correction_message: measured ? payload.correction_message || "" : "",
     has_pose: payload.has_pose !== false,
     visibility_ok: Boolean(payload.visibility_ok),
-    measurement_ok: payload.measurement_ok !== false && payload.has_pose !== false && Boolean(payload.visibility_ok),
-    shoulder_measurement_ok: payload.shoulder_measurement_ok !== false,
+    measurement_ok: measured,
+    shoulder_measurement_ok: shoulderMeasured,
     tracking_score: Number(payload.tracking_score || 0),
     view_mode: payload.view_mode || "unknown",
     coordinates: payload.coordinates || {}

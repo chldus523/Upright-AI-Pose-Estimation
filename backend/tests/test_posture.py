@@ -147,9 +147,60 @@ class FHPGradeTests(unittest.TestCase):
     def test_grade_front_severe_z(self):
         self.assertEqual(compute_fhp_grade_front(-0.15, 0.0), 3)
 
-    def test_grade_front_ratio_dominates(self):
-        # z=0 but ratio > 0.14 (Grade 3) → ratio wins
-        self.assertEqual(compute_fhp_grade_front(0.0, 0.20), 3)
+    def test_front_lateral_motion_does_not_change_grade_or_score(self):
+        self.assertEqual(compute_fhp_grade_front(0.0, 0.20), 0)
+        landmarks = make_landmarks()
+        upright = metrics(landmarks)
+        for name in ("left_ear", "right_ear", "nose"):
+            landmarks[POSE_LANDMARKS[name]].x += 0.10
+        shifted = metrics(landmarks)
+        self.assertEqual(shifted.fhp_grade, 0)
+        self.assertEqual(shifted.neck_score, upright.neck_score)
+        self.assertIsNone(build_api_result(shifted)["forward_ratio"])
+
+    def test_unavailable_is_not_normal(self):
+        self.assertIsNone(compute_fhp_grade_front(None))
+        self.assertIsNone(compute_fhp_grade_side(None, None))
+        for landmarks in ([], make_landmarks()[:10], make_landmarks(hidden_side="left")):
+            result = build_api_result(metrics(landmarks, mode="front"))
+            self.assertFalse(result["measurement_ok"])
+            self.assertFalse(result["forward_head_measurement_ok"])
+            self.assertEqual(result["status"], "Unavailable")
+            for key in ("fhp_grade", "turtle_neck", "total_score", "neck_score",
+                        "neck_angle_deg", "correction_target"):
+                self.assertIsNone(result[key])
+
+    def test_invalid_landmark_data(self):
+        for name, key, value in (("nose", "z", float("nan")), ("nose", "visibility", None),
+                                 ("nose", "presence", 0.1), ("left_hip", "y", 0.45),
+                                 ("left_ear", "y", 0.6), ("nose", "x", float("inf"))):
+            with self.subTest(name=name, key=key):
+                landmarks = make_landmarks()
+                setattr(landmarks[POSE_LANDMARKS[name]], key, value)
+                self.assertFalse(build_api_result(metrics(landmarks))["measurement_ok"])
+
+    def test_side_selection_ignores_visible_wrists_with_hidden_hip(self):
+        landmarks = make_landmarks()
+        for name in ("left_hip", "right_elbow", "right_wrist"):
+            landmarks[POSE_LANDMARKS[name]].visibility = 0.1
+        side = metrics(landmarks, "side")
+        self.assertEqual(side.reference_side, "right")
+        self.assertTrue(build_api_result(side)["measurement_ok"])
+
+    def test_side_grade_uses_filtered_ratio_and_resets_after_gap(self):
+        smoother = MetricSmoother(alpha=0.1, window_size=4)
+
+        def measure(points):
+            return compute_metrics(points, 640, 480, POSE_LANDMARKS, "side", smoother=smoother)
+
+        landmarks = make_landmarks(hidden_side="right")
+        measure(landmarks)
+        landmarks[POSE_LANDMARKS["left_ear"]].x += 0.12
+        spike = measure(landmarks)
+        self.assertEqual(spike.side_head_forward_ratio, spike.forward_ratio)
+        self.assertEqual(spike.fhp_grade, 0)
+        measure([])
+        self.assertEqual(measure(landmarks).fhp_grade, 3)
 
     def test_upright_pose_fhp_grade_zero(self):
         m = metrics(make_landmarks())

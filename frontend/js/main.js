@@ -750,6 +750,10 @@
       { target: "body", amount: (data.body_tilt - angles[2]) / margins[2], message: "기준 자세보다 몸통이 더 기울었어요. 골반 위로 몸통을 다시 세워보세요." }
     ];
     return deviations.reduce(function (largest, deviation) {
+      // Front-view ear angles also change when the head moves sideways.
+      if (deviation.target === "neck" && data.view_mode === "front" && data.fhp_grade === 0) {
+        return largest;
+      }
       if (deviation.target === "shoulder" && (data.shoulder_measurement_ok === false || data.shoulder_tilt === null)) {
         return largest;
       }
@@ -923,10 +927,10 @@
     $("#baseline-status").text(Number.isFinite(baseline.angles[1]) ? "" : "목과 상체 기준이 설정됐어요. 어깨 기준은 양쪽 어깨가 보일 때 설정할 수 있어요.");
   }
 
-  function showMeasurementUnavailable() {
+  function showMeasurementUnavailable(message) {
     pauseCoaching();
     clearSkeleton();
-    setCameraStatus("측정 불안정", "머리부터 골반까지 화면에 들어오도록 카메라를 조금 멀리 두세요.");
+    setCameraStatus("측정 불가", message || "머리부터 골반까지 화면에 들어오도록 카메라를 조금 멀리 두세요.");
     $("#calibrate-posture").prop("disabled", true);
     renderDashboard(fetchPostureData());
     $("#score-caption").text("카메라에서 자세를 다시 잡으면 점수가 표시됩니다.");
@@ -1187,7 +1191,7 @@
   }
 
   function shouldPersistSession(data, sourceLabel) {
-    return Boolean(data && data.has_pose !== false && Number(data.total_score || 0) > 0);
+    return Boolean(data && data.has_pose !== false && data.measurement_ok !== false && Number.isFinite(data.total_score));
   }
 
   function shouldThrottleSessionPersist(sourceLabel) {
@@ -1278,7 +1282,7 @@
   }
 
   function renderDashboard(data) {
-    var measured = data.has_pose !== false;
+    var measured = data.has_pose !== false && data.measurement_ok !== false;
     var status = data.status || deriveStatus(data.total_score);
     $("#score-panel").removeClass("status-good status-warning status-critical")
       .addClass(measured ? "status-" + statusClass(status) : "");
@@ -1459,7 +1463,7 @@
             });
           }
           if (!payload.measurement_ok) {
-            showMeasurementUnavailable();
+            showMeasurementUnavailable(payload.feedback);
             return;
           }
           if (lastMeasuredAt === undefined) $("#coaching-status").text("자세 경고 없음");
@@ -1482,9 +1486,8 @@
         onError: function (code) {
           if (analysisSocket !== socket) return;
           finishAnalysisFrame();
-          pauseCoaching();
+          showMeasurementUnavailable("현재 프레임을 분석하지 못했습니다. 다음 프레임에서 다시 시도합니다.");
           if (code !== "websocket_connection_error") {
-            $("#overlay-caption").text("현재 프레임을 분석하지 못했습니다. 다음 프레임에서 다시 시도합니다.");
             return;
           }
           console.warn("[WS] 스트리밍 연결 에러");
