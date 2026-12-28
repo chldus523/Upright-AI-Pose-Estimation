@@ -93,6 +93,7 @@ async def analyze_websocket(websocket: WebSocket):
                     logger.info("WS frame %s: %s", frame_count, result["timings_ms"])
                 await websocket.send_json(result)
             except ValueError as exc:
+                smoother.reset()
                 logger.warning("WS 프레임 디코드 실패: %s", exc)
                 await websocket.send_json({"error": str(exc)})
     except WebSocketDisconnect:

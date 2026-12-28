@@ -93,3 +93,29 @@ test('gaps and hidden shoulders do not build a warning; absolute critical still 
   assert.equal(coach.status(), 'Critical');
   assert.equal(alerts(), 1);
 });
+
+test('front-view lateral motion cannot trigger a personal neck warning at grade zero', () => {
+  const { coach, alerts } = makeCoach();
+  runFrames(coach, { ...stable, fhp_grade: 0, neck_angle: 30 }, 0, 4000);
+  assert.equal(coach.status(), 'Good');
+  assert.equal(alerts(), 0);
+});
+
+test('missing measurements stay null while a measured zero remains valid', () => {
+  const api = vm.createContext({ window: { location: {} } });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/api.js'), 'utf8'), api);
+  const valid = { visibility_ok: true, measurement_ok: true, total_score: 0,
+    neck_angle_deg: 55, upper_body_tilt_deg: 0, shoulder_measurement_ok: false };
+  const measured = api.mapBackendPayload(valid);
+  assert.equal(measured.measurement_ok, true);
+  assert.equal(measured.total_score, 0);
+  assert.equal(measured.shoulder_tilt, null);
+  for (const override of [{ measurement_ok: false }, { total_score: null }, { has_pose: false },
+    { forward_head_measurement_ok: false }]) {
+    const result = api.mapBackendPayload({ ...valid, ...override });
+    assert.equal(result.status, 'Unavailable');
+    assert.equal(result.measurement_ok, false);
+    assert.equal(result.total_score, null);
+    assert.equal(result.neck_angle, null);
+  }
+});

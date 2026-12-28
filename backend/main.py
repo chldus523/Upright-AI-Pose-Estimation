@@ -18,7 +18,7 @@ from mediapipe_util import (
 
 import cv2
 
-from posture import compute_metrics
+from posture import MetricSmoother, compute_metrics
 
 LOG_EVERY_N_FRAMES = 60
 MODE_CYCLE = ("auto", "front", "side")
@@ -73,6 +73,7 @@ def run(camera_id: int, width: int, height: int, model_path: str, mode: str) -> 
         with landmarker:
             timestamp_ms = 0
             frame_count = 0
+            smoother = MetricSmoother()
             active_mode = mode
             while capture.isOpened():
                 success, frame = capture.read()
@@ -92,10 +93,11 @@ def run(camera_id: int, width: int, height: int, model_path: str, mode: str) -> 
                     frame_height=frame.shape[0],
                     landmark_indexes=POSE_LANDMARKS,
                     preferred_mode=active_mode,
+                    smoother=smoother,
                 )
                 draw_overlay(frame, metrics, requested_mode=active_mode)
 
-                if metrics and frame_count % LOG_EVERY_N_FRAMES == 0:
+                if metrics and metrics.total_score is not None and frame_count % LOG_EVERY_N_FRAMES == 0:
                     LOGGER.info(
                         "status=%s score=%s neck=%.1f shoulder=%.1f trunk=%.1f view=%s",
                         metrics.classification,
