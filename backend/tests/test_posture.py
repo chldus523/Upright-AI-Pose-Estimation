@@ -39,6 +39,7 @@ def metrics(landmarks, mode="auto"):
 
 class PostureTests(unittest.TestCase):
     def test_bundled_model_exists(self):
+        self.assertEqual(default_model_path().name, "pose_landmarker_full.task")
         self.assertTrue(default_model_path().is_file())
 
     def test_empty_pose(self):

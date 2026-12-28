@@ -712,6 +712,24 @@ def build_api_result(metrics: Optional[PostureMetrics]) -> dict:
     }
 
 
+def parse_baselines(profiles):
+    """Keep only finite, view-specific references for one WebSocket connection."""
+    if not isinstance(profiles, dict):
+        raise ValueError("invalid_baselines")
+    limits = {"front": {"z": (-5, 5)}, "side": {"angle": (0, 90), "ratio": (0, 5)}}
+    parsed = {}
+    for view, profile in profiles.items():
+        if view not in limits or not isinstance(profile, dict):
+            raise ValueError("invalid_baselines")
+        parsed[view] = {}
+        for key, (low, high) in limits[view].items():
+            value = profile.get(key)
+            if type(value) not in (float, int) or not low <= value <= high:
+                raise ValueError("invalid_baselines")
+            parsed[view][key] = float(value)
+    return parsed
+
+
 def compute_metrics(
     pose_landmarks,
     frame_width: int,
@@ -720,6 +738,7 @@ def compute_metrics(
     preferred_mode: str = "auto",
     *,
     smoother: Optional[MetricSmoother] = None,
+    baselines=None,
 ) -> Optional[PostureMetrics]:
     landmarks = (
         pose_landmarks.landmark
@@ -887,6 +906,7 @@ def compute_metrics(
         shoulder_tilt_deg = shoulder_tilt_deg or 0.0
         asymmetry_deg = asymmetry_deg or 0.0
 
+    baseline = (baselines or {}).get(view_mode)
     if not measurement_ok:
         fhp_grade = turtle_neck = turtle_neck_score = None
         neck_score = shoulder_score = trunk_score = total_score = None
@@ -895,13 +915,20 @@ def compute_metrics(
         corrections = []
     elif view_mode == "side":
         side_head_forward_ratio = forward_ratio
-        fhp_grade = compute_fhp_grade_side(neck_angle_deg, forward_ratio)
-        neck_score = clamp_score(
-            0.65 * score_cva_smooth(neck_angle_deg) + 0.35 * score_shf_smooth(forward_ratio)
-        )
+        # Keep the original measurements for display and future recalibration.
+        angle, ratio = neck_angle_deg, forward_ratio
+        if baseline:
+            # Align the first grade boundary with the dashboard's 8° neck margin.
+            angle = NECK_GRADE0_DEG + 8.0 + (angle - baseline["angle"])
+            ratio = max(0.0, ratio - baseline["ratio"])
+        fhp_grade = compute_fhp_grade_side(angle, ratio)
+        neck_score = clamp_score(0.65 * score_cva_smooth(angle) + 0.35 * score_shf_smooth(ratio))
     else:
-        fhp_grade = compute_fhp_grade_front(head_forward_offset_z)
-        neck_score = score_head_forward_z_smooth(head_forward_offset_z)
+        depth = head_forward_offset_z
+        if baseline:
+            depth -= baseline["z"]
+        fhp_grade = compute_fhp_grade_front(depth)
+        neck_score = score_head_forward_z_smooth(depth)
 
     if measurement_ok:
         turtle_neck = fhp_grade >= 1
@@ -990,7 +1017,7 @@ def analyze_posture(frame, *, smoother: Optional[MetricSmoother] = None) -> dict
     return analyze_landmarks(frame, results, smoother)
 
 
-def analyze_landmarks(frame, results, smoother):
+def analyze_landmarks(frame, results, smoother, baselines=None):
     pose_landmarks = results.pose_landmarks[0] if results.pose_landmarks else None
     metrics = compute_metrics(
         pose_landmarks=pose_landmarks,
@@ -998,8 +1025,11 @@ def analyze_landmarks(frame, results, smoother):
         frame_height=frame.shape[0],
         landmark_indexes=POSE_LANDMARKS,
         smoother=smoother,
+        baselines=baselines,
     )
-    return build_api_result(metrics)
+    data = build_api_result(metrics)
+    data["calibrated"] = data["measurement_ok"] and data["view_mode"] in (baselines or {})
+    return data
 
 
 @lru_cache(maxsize=1)

@@ -81,7 +81,11 @@ FONT_CANDIDATES = (
 
 
 def default_model_path() -> Path:
-    model_name = "pose_landmarker_lite.task"
+    return bundled_model_path("full")
+
+
+def bundled_model_path(variant: str) -> Path:
+    model_name = f"pose_landmarker_{variant}.task"
     backend_model = PROJECT_ROOT / "model_assets" / model_name
     if backend_model.is_file():
         return backend_model
