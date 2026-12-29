@@ -47,7 +47,10 @@ class TrunkTests(unittest.TestCase):
     def test_unusable_input_preserves_rules(self):
         rotated = world(-0.25)
         rotated[POSE_LANDMARKS["left_shoulder"]].z = 0.2
-        for points in (None, [], rotated, world(float("nan"))):
+        ambiguous = self.run_pose(rotated)
+        self.assertEqual(ambiguous["measurement_reason"], "orientation")
+        self.assertIsNone(ambiguous["correction_target"])
+        for points in (None, [], world(float("nan"))):
             result = self.run_pose(points)
             self.assertIsNone(result["trunk_label"])
             self.assertEqual(result["correction_target"], "neck")

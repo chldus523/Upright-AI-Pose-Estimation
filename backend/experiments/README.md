@@ -39,3 +39,40 @@ MediaPipe pose_world_landmarks의 어깨와 골반 좌표를 사용한다.
 측면, 측정 불가, 모델 누락, 좌표 누락 시 기존 규칙을 유지한다.
 API의 trunk_label, trunk_confidence는 분류 결과와 점수이며
 trunk_first는 분류 결과에 따라 안내를 바꿨는지 나타낸다.
+
+## 공개 영상 검증
+
+[HuMoLs](https://homepages.inf.ed.ac.uk/rbf/HUMOLS/) 자료를 사용했다.
+Longfei Chen, Subramanian Ramamoorthy, Robert B Fisher. OPPH: A Vision-Based Operator for Measuring Body Movements for Personal Healthcare. Proc. ECCV workshop/ACVR, 2024.
+얼굴이 익명화된 정지 자세 영상으로, 거북목 정답은 없다.
+
+정면 7·8·16과 측면 13·76·86의 처음 10초를 너비 640으로 분석했다.
+Full의 같은 추론 결과로 b996961과 변경 후 코드를 비교했다.
+방향 일치율은 프레임 기준 90/300에서 240/300, 영상별 동일 가중치로는
+50%에서 66.7%가 됐다. 13번 영상만 150프레임으로 다른 영상의 5배다.
+이 영상에서 유효 연속 프레임의 등급 변경이 12회에서 1회로 감소했다.
+방향 판정과 시간 필터를 함께 변경했으므로 개별 효과는 알 수 없다.
+76·86은 측면을 정면으로 분류했고 정면 90프레임은 모두 골반 조건을 충족하지 못했다.
+유효 프레임은 전후 모두 207/300이다. views.json에 영상별 결과가 있다.
+
+원본을 backend/.cache/hum7.mp4 같은 이름으로 저장한 뒤 저장소 루트에서 실행한다.
+
+```sh
+git show b996961:backend/posture.py > backend/.cache/previous_posture.py
+PYTHONPATH=backend/.cache python backend/evaluate_views.py
+```
+
+프레임별 views.csv와 요약 views.json은 backend/.cache에 생성된다.
+학습용 환경에서는 python backend/experiments/evaluate_fusion.py로 fusion.json을 재생성한다.
+이는 모든 프레임에서 원래 목 안내가 선택됐다고 가정하고, 몸통 우선 전환이
+TLF 라벨을 찾는지 검증한 조건부 실험이다. 기존 규칙은 전환이 없어 정밀도가 정의되지 않는다.
+참가자별 교차검증에서 선형 모델 F1은 0.913, XGBoost는 0.991이다.
+시간은 특징 추출 이후 단일 행 분류에 든 시간이다. 웹캠과 실제 목 교정 효과는 별도 검증이 필요하다.
+
+## 골반 미검출 시 부분 측정
+
+같은 HuMoLs 영상 6개의 재실험 결과는 upper_body.json에 있다.
+직전 방향 판정 버전(views.json)의 유효 프레임 207개에 정면 90개와 측면 3개가 추가됐다.
+전체 측정 207개, 부분 측정 93개다. 두 파일의 after 항목끼리 비교한다.
+측정 가능 여부를 평가한 실험이며 방향 오류와 거북목 오탐은 별도로 검증해야 한다.
+현재 XGBoost와 선형 모델 모두 골반 특징이 필요하므로 부분 측정에는 사용하지 않는다.

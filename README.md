@@ -440,3 +440,45 @@ cd /path/to/upright/backend
 - Posture comparison images from the [Team Elysium blog](https://blog.teamelysium.kr/student_posture_imbalance2)
 - MediaPipe Pose Landmarker documentation from [Google AI for Developers](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker)
 - [jQuery UI Tooltip documentation](https://jqueryui.com/tooltip/)
+
+### Camera direction and tracking diagnostics
+
+Automatic mode estimates shoulder rotation from MediaPipe world X and Z coordinates.
+Angles up to 30° indicate front and angles from 60° indicate side. Intermediate angles
+retain the previous direction or report unknown at startup. Missing world coordinates
+fall back to visibility. Streaming requires five consecutive frames to switch directions.
+FHP grade changes require 1 s of sustained worsening or 1.5 s of recovery. Continuous
+scores still update independently so the existing audio timer runs in parallel.
+
+The API includes `view_angle_deg` (nullable) and `measurement_reason` (null when valid,
+otherwise no_pose, ear, shoulder, hip, orientation or geometry). The dashboard shows
+the corresponding feedback. See [offline results and limitations](backend/experiments/README.md).
+
+### Upper-body fallback
+
+Both image and streaming responses expose `measurement_mode`. In `full` mode the
+required hip landmarks are visible. In `upper_body` mode the app scores available
+components only. Front views use head depth and shoulder tilt. Side views use
+the ear-to-shoulder angle alone. Trunk angle, trunk score, side forward ratio and
+the hip-dependent ML prediction are null in this mode. No torso correction is issued.
+If the neck cannot be measured, the mode is `unavailable`.
+
+Partial calibration saves only observed measurements. A side reference can have a
+null ratio. After hips return, the default ratio thresholds apply until recalibration.
+Scores from different measurement modes cover different body regions.
+
+### Head direction
+
+The image and streaming APIs expose head_direction (neutral, down, left, right or
+unknown), head_pitch_deg and head_yaw_deg. These are geometric estimates from
+MediaPipe world landmarks, not gaze tracking. Pitch is the downward angle of the
+ear-midpoint to nose vector. Yaw is the signed difference between ear and shoulder
+axes in the horizontal plane. Positive yaw means the person's left for unmirrored
+input. A turn of at least 32° takes precedence over pitch of at least 26°.
+Streaming releases these states below 23° and 18° respectively.
+
+During a detected turn or downward look, measurement_reason is head_left,
+head_right or head_down. Scoring, calibration sampling, session recording and
+alerts pause. Missing 3D geometry yields unknown and leaves normal posture
+checks in place. These initial thresholds have not been validated on a labeled
+head movement dataset. Camera height and occluded ears can affect the estimates.

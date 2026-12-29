@@ -217,7 +217,9 @@ def draw_upper_body(image, metrics: "PostureMetrics") -> None:
 
 def draw_overlay(image, metrics: Optional["PostureMetrics"], requested_mode: str = "auto") -> None:
     if metrics is None or metrics.total_score is None:
-        cv2.putText(image, "Measurement unavailable", (20, 35),
+        labels = {"down": "Looking down", "left": "Turned left", "right": "Turned right"}
+        label = labels.get(metrics.head_direction if metrics else None, "Measurement unavailable")
+        cv2.putText(image, label, (20, 35),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 200, 255), 2)
         return
 
