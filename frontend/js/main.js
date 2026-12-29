@@ -30,6 +30,8 @@
   var pendingAnalysis;
   var calibration;
   var personalBaseline = readStorage("upright-ai-baseline", {});
+  if (!personalBaseline || typeof personalBaseline !== "object" || Array.isArray(personalBaseline)) personalBaseline = {};
+  var skipCalibration = false;
   var CALIBRATION_MS = 3000;
   var MAX_MEASUREMENT_GAP_MS = 1000;
   var WARNING_HOLD_MS = 3000;
@@ -692,6 +694,7 @@
   }
 
   function startSessionSummary() {
+    skipCalibration = false;
     lastAlertAt = -Infinity;
     liveSummary = { frames: 0, measuredMs: 0, warningMs: 0, issues: { neck: 0, shoulder: 0, body: 0 } };
     previousIssue = null;
@@ -891,40 +894,86 @@
     }
   }
 
-  function updateCalibration(data, now) {
-    if (calibration) {
-      if (!Number.isFinite(data.neck_angle) || !Number.isFinite(data.body_tilt) ||
-          (data.view_mode !== "front" && data.view_mode !== "side")) {
-        calibration = { samples: [] };
-        $("#baseline-status").text("머리와 상체가 안정적으로 보이도록 카메라 위치를 맞춰주세요.");
-        return;
-      }
-      if (calibration.mode !== data.view_mode) {
-        calibration = { mode: data.view_mode, start: now, samples: [] };
-      }
-      var shoulder = data.shoulder_measurement_ok === false ? null : data.shoulder_tilt;
-      calibration.samples.push([data.neck_angle, shoulder, data.body_tilt]);
-      if (now - calibration.start < CALIBRATION_MS || calibration.samples.length < MIN_CALIBRATION_SAMPLES) {
-        $("#baseline-status").text("바른 자세를 3초간 유지해주세요");
-        return;
-      }
-      var profile = buildBaselineProfile(calibration.samples);
-      if (!profile) {
-        calibration = { samples: [] };
-        $("#baseline-status").text("움직임이 감지됐어요. 바른 자세로 3초간 가만히 있어주세요.");
-        return;
-      }
-      personalBaseline[data.view_mode] = profile;
-      writeStorage("upright-ai-baseline", personalBaseline);
-      calibration = null;
+  function referenceFor(mode) {
+    var saved = personalBaseline[mode];
+    if (!readBaseline(saved) || !saved.reference) return null;
+    var ref = saved.reference;
+    if (mode === "front" && Number.isFinite(ref.z) && Math.abs(ref.z) <= 5) return { z: ref.z };
+    if (mode === "side" && Number.isFinite(ref.angle) && ref.angle >= 0 && ref.angle <= 90 &&
+        Number.isFinite(ref.ratio) && ref.ratio >= 0 && ref.ratio <= 5) {
+      return { angle: ref.angle, ratio: ref.ratio };
     }
+    return null;
+  }
 
-    var baseline = readBaseline(personalBaseline[data.view_mode]);
-    if (!baseline) {
-      $("#baseline-status").text("현재 카메라 방향의 개인 기준 자세를 설정할 수 있습니다");
+  function sendBaselines() {
+    if (!analysisSocket || analysisSocket.readyState !== WebSocket.OPEN) return;
+    var profiles = {};
+    ["front", "side"].forEach(function (mode) {
+      var ref = referenceFor(mode);
+      if (ref) profiles[mode] = ref;
+    });
+    analysisSocket.send(JSON.stringify({ type: "baseline", profiles: profiles }));
+  }
+
+  function beginCalibration() {
+    pauseCoaching();
+    calibration = { samples: [] };
+    $("#calibrate-posture").text("설정 건너뛰기");
+    $("#coaching-status").text("");
+    renderDashboard(fetchPostureData());
+    $("#score-caption").text("기준 자세를 설정하는 동안 점수와 알림을 잠시 멈춥니다.");
+  }
+
+  function updateCalibration(data, now) {
+    var mode = data.view_mode;
+    var viewName = mode === "side" ? "측면" : "정면";
+    if (!calibration) {
+      $("#baseline-status").text(data.calibrated ? viewName + " 개인 기준 적용 중" :
+        "기본 기준 적용 중 · 바른 자세에서 개인 기준을 설정할 수 있습니다.");
       return;
     }
-    $("#baseline-status").text(Number.isFinite(baseline.angles[1]) ? "" : "목과 상체 기준이 설정됐어요. 어깨 기준은 양쪽 어깨가 보일 때 설정할 수 있어요.");
+    var value = mode === "front" ? data.head_forward_z : data.forward_ratio;
+    if (!Number.isFinite(data.neck_angle) || !Number.isFinite(data.body_tilt) ||
+        !Number.isFinite(value) || (mode !== "front" && mode !== "side") ||
+        Math.abs(value) > 5 || (mode === "side" && value < 0)) {
+      calibration = { samples: [] };
+      $("#baseline-status").text("귀와 어깨, 골반이 보이도록 카메라를 맞춰주세요.");
+      return;
+    }
+    if (calibration.mode !== mode || now - calibration.last > MAX_MEASUREMENT_GAP_MS) {
+      calibration = { mode: mode, start: now + 2000, samples: [] };
+    }
+    calibration.last = now;
+    if (now < calibration.start) {
+      $("#baseline-status").text(viewName + " 기준 설정 · 허리를 세우고 시선을 편하게 맞춰주세요. " +
+        Math.ceil((calibration.start - now) / 1000) + "초 후 시작");
+      return;
+    }
+    var shoulder = data.shoulder_measurement_ok === false ? null : data.shoulder_tilt;
+    calibration.samples.push([data.neck_angle, shoulder, data.body_tilt, value]);
+    var remaining = CALIBRATION_MS - (now - calibration.start);
+    if (remaining > 0 || calibration.samples.length < MIN_CALIBRATION_SAMPLES) {
+      $("#baseline-status").text(viewName + " · 바른 자세를 유지해주세요. " +
+        Math.max(1, Math.ceil(remaining / 1000)) + "초 남음");
+      return;
+    }
+    var profile = buildBaselineProfile(calibration.samples);
+    var values = calibration.samples.map(function (sample) { return sample[3]; });
+    var spread = Math.max.apply(null, values) - Math.min.apply(null, values);
+    if (!profile || spread > (mode === "front" ? 0.04 : 0.08)) {
+      calibration = { samples: [] };
+      $("#baseline-status").text("움직임이 감지되어 기준 자세를 다시 측정합니다.");
+      return;
+    }
+    profile.reference = mode === "front" ? { z: median(values) }
+      : { angle: profile.angles[0], ratio: median(values) };
+    personalBaseline[mode] = profile;
+    writeStorage("upright-ai-baseline", personalBaseline);
+    calibration = null;
+    sendBaselines();
+    $("#calibrate-posture").text("기준 자세 다시 설정");
+    $("#baseline-status").text(viewName + " 기준 자세 설정 완료");
   }
 
   function showMeasurementUnavailable(message) {
@@ -1163,6 +1212,7 @@
     savePendingAnalysis();
     pauseCoaching();
     calibration = null;
+    $("#calibrate-posture").text("기준 자세 설정");
     $("#calibrate-posture").prop("disabled", true);
     $("#baseline-status, #coaching-status").text("");
     var video = document.getElementById("webcam-preview");
@@ -1445,6 +1495,7 @@
       var socket = createAnalysisWebSocket({
         onOpen: function () {
           if (analysisSocket !== socket) return;
+          sendBaselines();
           socketReady = true;
           wsReconnectDelay = 600;
           setBackendState(true);
@@ -1466,12 +1517,19 @@
             showMeasurementUnavailable(payload.feedback);
             return;
           }
-          if (lastMeasuredAt === undefined) $("#coaching-status").text("자세 경고 없음");
           var now = performance.now();
-          setCameraStatus("측정 중", "");
-          updateCoaching(payload, now);
-          updateCalibration(payload, now);
           $("#calibrate-posture").prop("disabled", false);
+          if (!calibration && !skipCalibration && !referenceFor(payload.view_mode)) beginCalibration();
+          if (calibration) {
+            setCameraStatus("기준 자세 설정", "카메라와 의자 위치를 고정하고 머리부터 골반까지 보여주세요.");
+            updateCalibration(payload, now);
+            clearSkeleton();
+            return;
+          }
+          if (lastMeasuredAt === undefined) $("#coaching-status").text("자세 경고 없음");
+          setCameraStatus("측정 중", "");
+          updateCalibration(payload, now);
+          updateCoaching(payload, now);
           renderDashboard(payload);
           if (payload.coordinates && Object.keys(payload.coordinates).length > 0) {
             drawSkeleton(payload.coordinates, payload.status, lastFrameDims.w, lastFrameDims.h);
@@ -1810,8 +1868,14 @@
 
   function initDashboard() {
     $("#calibrate-posture").click(function () {
-      calibration = { samples: [] };
-      $("#baseline-status").text("바른 자세를 3초간 유지해주세요");
+      if (calibration) {
+        skipCalibration = true;
+        calibration = null;
+        $("#calibrate-posture").text("기준 자세 설정");
+        $("#baseline-status").text("기존 기준으로 측정을 계속합니다.");
+      } else {
+        beginCalibration();
+      }
     });
     if (!$("#score-value").length) {
       return;

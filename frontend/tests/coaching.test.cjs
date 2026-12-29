@@ -24,6 +24,7 @@ function makeCoach() {
     Object.assign(globalThis, {
       buildBaselineProfile, evaluateBaselineDeviation, updateCoaching, updateCalibration, pauseCoaching,
       startCalibration() { calibration = { samples: [] }; },
+      reconnect(socket) { analysisSocket = socket; sendBaselines(); },
       status() { return coachStatus; }
     });
   })();
@@ -53,10 +54,11 @@ test('adaptive margins retain the default for old baselines and ignore small noi
 test('side view can save neck and trunk with no calibrated shoulder', () => {
   const { coach, saved } = makeCoach();
   coach.startCalibration();
-  for (let now = 0; now <= 3000; now += 500) {
-    coach.updateCalibration({ ...stable, view_mode: 'side', shoulder_measurement_ok: false }, now);
+  for (let now = 0; now <= 5000; now += 500) {
+    coach.updateCalibration({ ...stable, view_mode: 'side', forward_ratio: 0.18, shoulder_measurement_ok: false }, now);
   }
   const side = JSON.parse(saved.get('upright-ai-baseline')).side;
+  assert.deepEqual(side.reference, { angle: 54, ratio: 0.18 });
   assert.deepEqual(side.angles, [54, null, 2]);
   assert.equal(coach.evaluateBaselineDeviation({ ...stable, shoulder_tilt: 14 }, side, null), null);
   assert.equal(coach.evaluateBaselineDeviation({ ...stable, body_tilt: 8 }, side, null).target, 'body');
@@ -118,4 +120,31 @@ test('missing measurements stay null while a measured zero remains valid', () =>
     assert.equal(result.total_score, null);
     assert.equal(result.neck_angle, null);
   }
+});
+
+test('front calibration stores median depth and resends it on a new connection', () => {
+  const { coach, saved } = makeCoach();
+  coach.startCalibration();
+  for (let now = 0; now <= 5000; now += 500) {
+    coach.updateCalibration({ ...stable, head_forward_z: now === 3000 ? -0.31 : -0.3 }, now);
+  }
+  assert.equal(JSON.parse(saved.get('upright-ai-baseline')).front.reference.z, -0.3);
+  const messages = [];
+  coach.WebSocket = { OPEN: 1 };
+  coach.reconnect({ readyState: 1, send: (text) => messages.push(JSON.parse(text)) });
+  assert.deepEqual(messages, [{ type: 'baseline', profiles: { front: { z: -0.3 } } }]);
+});
+
+test('unstable depth and tracking gaps preserve the previous baseline', () => {
+  const { coach, saved } = makeCoach();
+  const previous = saved.get('upright-ai-baseline');
+  coach.startCalibration();
+  for (let now = 0; now <= 5000; now += 500) {
+    coach.updateCalibration({ ...stable, head_forward_z: now === 3000 ? -0.45 : -0.3 }, now);
+  }
+  assert.equal(saved.get('upright-ai-baseline'), previous);
+  for (const now of [6000, 6500, 7000, 7500, 8000, 8500, 9000, 9500, 11000]) {
+    coach.updateCalibration({ ...stable, head_forward_z: -0.3 }, now);
+  }
+  assert.equal(saved.get('upright-ai-baseline'), previous);
 });
