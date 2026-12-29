@@ -11,6 +11,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent
 os.environ.setdefault("MPLCONFIGDIR", str(PROJECT_ROOT / ".cache" / "matplotlib"))
 
+from experiments.trunk import classify_trunk
 from angle import distance, line_tilt_degrees
 from mediapipe.tasks.python import vision
 
@@ -108,6 +109,8 @@ class PostureMetrics:
     forward_head_measurement_ok: bool
     shoulder_measurement_ok: bool
     correction_target: Optional[str]
+    trunk_prediction: Optional[Tuple[str, float]] = None
+    trunk_first: bool = False
 
 
 class MetricSmoother:
@@ -658,11 +661,16 @@ def select_correction(components):
 UNAVAILABLE_MESSAGE = "귀와 어깨, 골반이 화면에 보이도록 카메라 각도와 거리를 조정해주세요."
 
 
+TRUNK_FIRST_MESSAGE = "몸통이 앞으로 기울었어요. 상체를 먼저 세우고 머리가 어깨 위에 오는지 확인해 주세요."
+TRUNK_MIN_CONFIDENCE = 0.90
+
+
 def build_api_result(metrics: Optional[PostureMetrics]) -> dict:
     if metrics is None or metrics.fhp_grade is None:
         return {
             "has_pose": metrics is not None,
             "status": "Unavailable",
+            "trunk_label": None, "trunk_confidence": None, "trunk_first": False,
             "measurement_ok": False,
             "visibility_ok": bool(metrics and metrics.visibility_ok),
             "shoulder_measurement_ok": False,
@@ -680,12 +688,17 @@ def build_api_result(metrics: Optional[PostureMetrics]) -> dict:
         }
 
     target = metrics.correction_target
-    if target == "neck":
+    if metrics.trunk_first:
+        correction_message = TRUNK_FIRST_MESSAGE
+    elif target == "neck":
         correction_message = CORRECTION_GUIDANCE_FHP.get(metrics.fhp_grade, CORRECTION_GUIDANCE["neck"])
     else:
         correction_message = CORRECTION_GUIDANCE.get(target, "")
     return {
         "has_pose": True,
+        "trunk_label": metrics.trunk_prediction[0] if metrics.trunk_prediction else None,
+        "trunk_confidence": round(metrics.trunk_prediction[1], 4) if metrics.trunk_prediction else None,
+        "trunk_first": metrics.trunk_first,
         "correction_target": target,
         "correction_message": correction_message,
         "status": metrics.classification,
@@ -739,6 +752,7 @@ def compute_metrics(
     *,
     smoother: Optional[MetricSmoother] = None,
     baselines=None,
+    world_landmarks=None,
 ) -> Optional[PostureMetrics]:
     landmarks = (
         pose_landmarks.landmark
@@ -973,6 +987,16 @@ def compute_metrics(
             upper_body_tilt_deg,
             total_score,
         )
+    target = select_correction(corrections)
+    prediction = None
+    if measurement_ok and view_mode == "front":
+        prediction = classify_trunk(world_landmarks, landmark_indexes)
+    # The model has no neck labels. Change coaching order only, preserving FHP evidence.
+    trunk_first = (target == "neck" and prediction is not None
+                   and prediction[0] == "TLF" and prediction[1] >= TRUNK_MIN_CONFIDENCE)
+    if trunk_first:
+        target = "body"
+        feedback_message = TRUNK_FIRST_MESSAGE
     return PostureMetrics(
         view_mode=view_mode,
         mode_source=mode_source,
@@ -1007,7 +1031,9 @@ def compute_metrics(
         visibility_ok=visibility_ok,
         forward_head_measurement_ok=measurement_ok,
         shoulder_measurement_ok=measurement_ok and shoulder_measurement_ok,
-        correction_target=select_correction(corrections),
+        correction_target=target,
+        trunk_prediction=prediction,
+        trunk_first=trunk_first,
     )
 
 
@@ -1019,7 +1045,9 @@ def analyze_posture(frame, *, smoother: Optional[MetricSmoother] = None) -> dict
 
 def analyze_landmarks(frame, results, smoother, baselines=None):
     pose_landmarks = results.pose_landmarks[0] if results.pose_landmarks else None
+    worlds = getattr(results, "pose_world_landmarks", None)
     metrics = compute_metrics(
+        world_landmarks=worlds[0] if worlds else None,
         pose_landmarks=pose_landmarks,
         frame_width=frame.shape[1],
         frame_height=frame.shape[0],

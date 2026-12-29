@@ -89,6 +89,7 @@ def run(camera_id: int, width: int, height: int, model_path: str, mode: str) -> 
                 pose_landmarks = results.pose_landmarks[0] if results.pose_landmarks else None
                 metrics = compute_metrics(
                     pose_landmarks=pose_landmarks,
+                    world_landmarks=results.pose_world_landmarks[0] if results.pose_world_landmarks else None,
                     frame_width=frame.shape[1],
                     frame_height=frame.shape[0],
                     landmark_indexes=POSE_LANDMARKS,
