@@ -148,3 +148,32 @@ test('unstable depth and tracking gaps preserve the previous baseline', () => {
   }
   assert.equal(saved.get('upright-ai-baseline'), previous);
 });
+
+test('partial side view supports angle-only calibration without inventing trunk values', () => {
+  const { coach, saved } = makeCoach();
+  const api = vm.createContext({ window: { location: {} } });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/api.js'), 'utf8'), api);
+  const data = api.mapBackendPayload({ measurement_mode: 'upper_body', visibility_ok: true,
+    measurement_ok: true, total_score: 90, neck_angle_deg: 60, view_mode: 'side',
+    upper_body_tilt_deg: null, forward_ratio: null, shoulder_measurement_ok: false });
+  assert.equal(data.measurement_ok, true);
+  assert.equal(data.body_tilt, null);
+  coach.startCalibration();
+  for (let now = 0; now <= 5000; now += 500) coach.updateCalibration(data, now);
+  const profile = JSON.parse(saved.get('upright-ai-baseline')).side;
+  assert.deepEqual(profile.reference, { angle: 60, ratio: null });
+  assert.deepEqual(profile.angles, [60, null, null]);
+  assert.equal(coach.evaluateBaselineDeviation({ ...data, body_tilt: 20 }, profile, null), null);
+});
+
+test('head rotation preserves direction and pauses scoring', () => {
+  const api = vm.createContext({ window: { location: {} } });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/api.js'), 'utf8'), api);
+  const data = api.mapBackendPayload({ measurement_ok: false, head_direction: 'right',
+    measurement_reason: 'head_right', head_yaw_deg: -41, head_pitch_deg: 0 });
+  assert.equal(data.measurement_ok, false);
+  assert.equal(data.head_direction, 'right');
+  assert.equal(data.head_yaw_deg, -41);
+  assert.equal(data.head_pitch_deg, 0);
+  assert.equal(data.total_score, null);
+});

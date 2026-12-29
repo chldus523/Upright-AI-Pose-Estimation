@@ -485,6 +485,7 @@
       neck_angle: data.neck_angle,
       shoulder_tilt: data.shoulder_measurement_ok === false ? null : data.shoulder_tilt,
       body_tilt: data.body_tilt,
+      measurement_mode: data.measurement_mode,
       feedback: data.feedback || "",
       timestamp: timestamp || Date.now(),
       source: sourceLabel || "자동 분석"
@@ -704,7 +705,7 @@
   function readBaseline(value) {
     var angles = Array.isArray(value) ? value : value && value.angles;
     if (!Array.isArray(angles) || angles.length !== 3 ||
-        !Number.isFinite(angles[0]) || !Number.isFinite(angles[2])) return null;
+        !Number.isFinite(angles[0]) || (angles[2] !== null && !Number.isFinite(angles[2]))) return null;
 
     var savedMargins = value.margins;
     var margins = DEFAULT_BASELINE_MARGINS.map(function (minimum, index) {
@@ -727,7 +728,7 @@
       var values = samples.map(function (sample) { return sample[index]; }).filter(Number.isFinite);
       return values.length >= MIN_CALIBRATION_SAMPLES ? values : [];
     });
-    if (!byAxis[0].length || !byAxis[2].length) return null;
+    if (!byAxis[0].length) return null;
     var moved = byAxis.some(function (values, index) {
       return values.length > 0 && Math.max.apply(null, values) - Math.min.apply(null, values) > CALIBRATION_SPREAD_LIMITS[index];
     });
@@ -750,7 +751,7 @@
     var deviations = [
       { target: "neck", amount: (angles[0] - data.neck_angle) / margins[0], message: "기준 자세보다 고개가 숙여졌어요. 시선을 조금 올리고 턱을 살짝 당겨보세요." },
       { target: "shoulder", amount: Number.isFinite(angles[1]) ? (data.shoulder_tilt - angles[1]) / margins[1] : NaN, message: "기준 자세보다 어깨 높이 차이가 커졌어요. 양쪽 어깨에 힘을 빼보세요." },
-      { target: "body", amount: (data.body_tilt - angles[2]) / margins[2], message: "기준 자세보다 몸통이 더 기울었어요. 골반 위로 몸통을 다시 세워보세요." }
+      { target: "body", amount: Number.isFinite(data.body_tilt) && Number.isFinite(angles[2]) ? (data.body_tilt - angles[2]) / margins[2] : NaN, message: "기준 자세보다 몸통이 더 기울었어요. 골반 위로 몸통을 다시 세워보세요." }
     ];
     return deviations.reduce(function (largest, deviation) {
       // Front-view ear angles also change when the head moves sideways.
@@ -900,7 +901,7 @@
     var ref = saved.reference;
     if (mode === "front" && Number.isFinite(ref.z) && Math.abs(ref.z) <= 5) return { z: ref.z };
     if (mode === "side" && Number.isFinite(ref.angle) && ref.angle >= 0 && ref.angle <= 90 &&
-        Number.isFinite(ref.ratio) && ref.ratio >= 0 && ref.ratio <= 5) {
+        (ref.ratio === null || (Number.isFinite(ref.ratio) && ref.ratio >= 0 && ref.ratio <= 5))) {
       return { angle: ref.angle, ratio: ref.ratio };
     }
     return null;
@@ -933,16 +934,18 @@
         "기본 기준 적용 중 · 바른 자세에서 개인 기준을 설정할 수 있습니다.");
       return;
     }
+    var partial = data.measurement_mode === "upper_body";
+    var angleOnly = partial && mode === "side";
     var value = mode === "front" ? data.head_forward_z : data.forward_ratio;
-    if (!Number.isFinite(data.neck_angle) || !Number.isFinite(data.body_tilt) ||
-        !Number.isFinite(value) || (mode !== "front" && mode !== "side") ||
+    if (!Number.isFinite(data.neck_angle) || (!partial && !Number.isFinite(data.body_tilt)) ||
+        (!angleOnly && !Number.isFinite(value)) || (mode !== "front" && mode !== "side") ||
         Math.abs(value) > 5 || (mode === "side" && value < 0)) {
       calibration = { samples: [] };
-      $("#baseline-status").text("귀와 어깨, 골반이 보이도록 카메라를 맞춰주세요.");
+      $("#baseline-status").text("귀와 어깨가 보이도록 카메라를 맞춰주세요.");
       return;
     }
-    if (calibration.mode !== mode || now - calibration.last > MAX_MEASUREMENT_GAP_MS) {
-      calibration = { mode: mode, start: now + 2000, samples: [] };
+    if (calibration.mode !== mode || calibration.partial !== partial || now - calibration.last > MAX_MEASUREMENT_GAP_MS) {
+      calibration = { mode: mode, partial: partial, start: now + 2000, samples: [] };
     }
     calibration.last = now;
     if (now < calibration.start) {
@@ -960,14 +963,14 @@
     }
     var profile = buildBaselineProfile(calibration.samples);
     var values = calibration.samples.map(function (sample) { return sample[3]; });
-    var spread = Math.max.apply(null, values) - Math.min.apply(null, values);
+    var spread = angleOnly ? 0 : Math.max.apply(null, values) - Math.min.apply(null, values);
     if (!profile || spread > (mode === "front" ? 0.04 : 0.08)) {
       calibration = { samples: [] };
       $("#baseline-status").text("움직임이 감지되어 기준 자세를 다시 측정합니다.");
       return;
     }
     profile.reference = mode === "front" ? { z: median(values) }
-      : { angle: profile.angles[0], ratio: median(values) };
+      : { angle: profile.angles[0], ratio: angleOnly ? null : median(values) };
     personalBaseline[mode] = profile;
     writeStorage("upright-ai-baseline", personalBaseline);
     calibration = null;
@@ -976,10 +979,11 @@
     $("#baseline-status").text(viewName + " 기준 자세 설정 완료");
   }
 
-  function showMeasurementUnavailable(message) {
+  function showMeasurementUnavailable(message, direction) {
+    var label = { down: "고개 숙임", left: "왼쪽 회전", right: "오른쪽 회전" }[direction];
     pauseCoaching();
     clearSkeleton();
-    setCameraStatus("측정 불가", message || "머리부터 골반까지 화면에 들어오도록 카메라를 조금 멀리 두세요.");
+    setCameraStatus(label || "측정 불가", message || "머리부터 골반까지 화면에 들어오도록 카메라를 조금 멀리 두세요.");
     $("#calibrate-posture").prop("disabled", true);
     renderDashboard(fetchPostureData());
     $("#score-caption").text("카메라에서 자세를 다시 잡으면 점수가 표시됩니다.");
@@ -1267,6 +1271,7 @@
       return "기록된 분석 이슈가 없습니다.";
     }
 
+    if (session.measurement_mode === "upper_body") return "상체 부분 측정 · " + session.feedback;
     var neck = Number(session.neck_angle || 0);
     var shoulder = Number(session.shoulder_tilt || 0);
     var body = Number(session.body_tilt || 0);
@@ -1514,20 +1519,24 @@
             });
           }
           if (!payload.measurement_ok) {
-            showMeasurementUnavailable(payload.feedback);
+            showMeasurementUnavailable(payload.feedback, payload.head_direction);
             return;
           }
           var now = performance.now();
           $("#calibrate-posture").prop("disabled", false);
           if (!calibration && !skipCalibration && !referenceFor(payload.view_mode)) beginCalibration();
           if (calibration) {
-            setCameraStatus("기준 자세 설정", "카메라와 의자 위치를 고정하고 머리부터 골반까지 보여주세요.");
+            setCameraStatus("기준 자세 설정", "카메라와 의자 위치를 고정하고 귀와 어깨를 보여주세요.");
             updateCalibration(payload, now);
             clearSkeleton();
             return;
           }
           if (lastMeasuredAt === undefined) $("#coaching-status").text("자세 경고 없음");
-          setCameraStatus("측정 중", "");
+          if (payload.measurement_mode === "upper_body") {
+            setCameraStatus("상체 부분 측정", "목과 측정 가능한 어깨만 평가합니다. 골반까지 보이면 전체 측정으로 전환됩니다.");
+          } else {
+            setCameraStatus("측정 중", "");
+          }
           updateCalibration(payload, now);
           updateCoaching(payload, now);
           renderDashboard(payload);
@@ -1946,7 +1955,7 @@
       score: ordered.map(function (session) { return session.total_score; }),
       neck: ordered.map(function (session) { return session.neck_angle; }),
       shoulder: ordered.map(function (session) { return session.shoulder_tilt === null ? null : Number(session.shoulder_tilt); }),
-      tilt: ordered.map(function (session) { return Number(session.body_tilt); }),
+      tilt: ordered.map(function (session) { return session.body_tilt == null ? null : Number(session.body_tilt); }),
       notes: ordered.map(function (session) { return summarizeSessionIssue(session); })
     };
   }

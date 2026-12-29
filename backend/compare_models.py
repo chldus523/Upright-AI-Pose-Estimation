@@ -1,5 +1,6 @@
 """Compare Pose Landmarker variants on identical decoded frames (local only)."""
 import argparse
+from collections import Counter
 import csv
 import json
 import time
@@ -113,11 +114,11 @@ def run(name, path, samples):
             start = time.perf_counter()
             result = detect_pose(pose, frame, 100 + round(t*1000))
             mid = time.perf_counter()
-            data = analyze_landmarks(frame, result, smoother)
+            data = analyze_landmarks(frame, result, smoother, timestamp=t)
             end = time.perf_counter()
             row = dict(model=name, stage=stage, sec=round(t, 4),
                        infer_ms=(mid-start)*1000, total_ms=(end-start)*1000)
-            for key in ("has_pose", "measurement_ok", "view_mode", "fhp_grade", "neck_angle_deg"):
+            for key in ("head_direction", "head_pitch_deg", "head_yaw_deg", "measurement_reason", "view_angle_deg", "has_pose", "measurement_ok", "view_mode", "fhp_grade", "neck_angle_deg"):
                 row[key] = data[key]
             for joint in JOINTS:
                 point = result.pose_landmarks[0][POSE_LANDMARKS[joint]] if result.pose_landmarks else None
@@ -144,6 +145,7 @@ def summarize(rows):
                 shifts.append(np.hypot(a[x]-b[x], a[y]-b[y]))
     side = [r["neck_angle_deg"] for r in valid if r["view_mode"] == "side"]
     return dict(model=rows[0]["model"], stage=rows[0]["stage"], frames=len(rows),
+                failures=dict(Counter(r.get("measurement_reason") for r in rows if not r["measurement_ok"])),
                 pose=sum(r["has_pose"] for r in rows), valid=len(valid),
                 infer_ms=round(float(np.mean([r["infer_ms"] for r in rows])), 3),
                 mean_ms=round(float(np.mean(times)), 3), p95_ms=round(float(np.percentile(times, 95)), 3),

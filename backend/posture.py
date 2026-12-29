@@ -1,6 +1,8 @@
 import math
 import os
 import threading
+import time
+from tracking import Tracking, MESSAGES, shoulder_angle, head_pose
 from dataclasses import dataclass
 from collections import deque
 from functools import lru_cache
@@ -111,6 +113,11 @@ class PostureMetrics:
     correction_target: Optional[str]
     trunk_prediction: Optional[Tuple[str, float]] = None
     trunk_first: bool = False
+    view_angle_deg: Optional[float] = None
+    measurement_reason: Optional[str] = None
+    head_direction: str = "unknown"
+    head_pitch_deg: Optional[float] = None
+    head_yaw_deg: Optional[float] = None
 
 
 class MetricSmoother:
@@ -121,6 +128,8 @@ class MetricSmoother:
         self._ema: Dict[str, Optional[float]] = {}
         self._windows: Dict[str, Deque[float]] = {}
         self._view = None
+        self.tracking = Tracking()
+        self.last_timestamp = None
 
     def smooth(self, key: str, value: Optional[float]) -> Optional[float]:
         with self._lock:
@@ -154,11 +163,16 @@ class MetricSmoother:
         window.append(ema_value)
         return sum(window) / len(window)
 
-    def reset(self) -> None:
+    def reset(self, keep_direction=False) -> None:
         with self._lock:
             self._ema.clear()
             self._windows.clear()
             self._view = None
+            if keep_direction:
+                self.tracking.clear_grade()
+            else:
+                self.tracking = Tracking()
+                self.last_timestamp = None
 
 
 _METRIC_SMOOTHER = MetricSmoother()
@@ -658,7 +672,6 @@ def select_correction(components):
     return max(candidates, key=lambda item: item[:2], default=(0, 0, None))[2]
 
 
-UNAVAILABLE_MESSAGE = "귀와 어깨, 골반이 화면에 보이도록 카메라 각도와 거리를 조정해주세요."
 
 
 TRUNK_FIRST_MESSAGE = "몸통이 앞으로 기울었어요. 상체를 먼저 세우고 머리가 어깨 위에 오는지 확인해 주세요."
@@ -666,12 +679,18 @@ TRUNK_MIN_CONFIDENCE = 0.90
 
 
 def build_api_result(metrics: Optional[PostureMetrics]) -> dict:
+    head = {
+        "head_direction": metrics.head_direction if metrics else "unknown",
+        "head_pitch_deg": metrics.head_pitch_deg if metrics else None,
+        "head_yaw_deg": metrics.head_yaw_deg if metrics else None,
+    }
     if metrics is None or metrics.fhp_grade is None:
         return {
+            **head,
             "has_pose": metrics is not None,
             "status": "Unavailable",
             "trunk_label": None, "trunk_confidence": None, "trunk_first": False,
-            "measurement_ok": False,
+            "measurement_ok": False, "measurement_mode": "unavailable",
             "visibility_ok": bool(metrics and metrics.visibility_ok),
             "shoulder_measurement_ok": False,
             "forward_head_measurement_ok": False,
@@ -680,7 +699,9 @@ def build_api_result(metrics: Optional[PostureMetrics]) -> dict:
             "head_forward_z": None, "forward_ratio": None,
             "total_score": None, "neck_score": None, "shoulder_score": None, "trunk_score": None,
             "correction_target": None, "correction_message": "",
-            "feedback_message": UNAVAILABLE_MESSAGE,
+            "feedback_message": metrics.feedback_message if metrics else MESSAGES["no_pose"],
+            "measurement_reason": metrics.measurement_reason if metrics else "no_pose",
+            "view_angle_deg": metrics.view_angle_deg if metrics else None,
             "view_mode": metrics.view_mode if metrics else "unknown",
             "mode_confidence": round(metrics.mode_confidence, 3) if metrics else 0.0,
             "tracking_score": metrics.tracking_score if metrics else 0,
@@ -695,6 +716,7 @@ def build_api_result(metrics: Optional[PostureMetrics]) -> dict:
     else:
         correction_message = CORRECTION_GUIDANCE.get(target, "")
     return {
+        **head,
         "has_pose": True,
         "trunk_label": metrics.trunk_prediction[0] if metrics.trunk_prediction else None,
         "trunk_confidence": round(metrics.trunk_prediction[1], 4) if metrics.trunk_prediction else None,
@@ -706,16 +728,18 @@ def build_api_result(metrics: Optional[PostureMetrics]) -> dict:
         "turtle_neck": bool(metrics.turtle_neck),
         "neck_angle_deg": round(metrics.neck_angle_deg, 2),
         "shoulder_tilt_deg": round(metrics.shoulder_tilt_deg, 2) if metrics.shoulder_measurement_ok else None,
-        "upper_body_tilt_deg": round(metrics.upper_body_tilt_deg, 2),
+        "upper_body_tilt_deg": round(metrics.upper_body_tilt_deg, 2) if metrics.trunk_score is not None else None,
         "head_forward_z": round(metrics.head_forward_offset_z, 4),
         "forward_ratio": round(metrics.forward_ratio, 4) if metrics.forward_ratio is not None else None,
         "total_score": int(metrics.total_score),
         "neck_score": int(metrics.neck_score),
         "shoulder_score": metrics.shoulder_score,
-        "trunk_score": int(metrics.trunk_score),
+        "trunk_score": metrics.trunk_score,
         "feedback_message": metrics.feedback_message,
         "visibility_ok": bool(metrics.visibility_ok),
         "measurement_ok": True,
+        "measurement_mode": "upper_body" if metrics.trunk_score is None else "full",
+        "measurement_reason": None, "view_angle_deg": metrics.view_angle_deg,
         "shoulder_measurement_ok": metrics.shoulder_measurement_ok,
         "forward_head_measurement_ok": bool(metrics.forward_head_measurement_ok),
         "view_mode": metrics.view_mode,
@@ -737,6 +761,8 @@ def parse_baselines(profiles):
         parsed[view] = {}
         for key, (low, high) in limits[view].items():
             value = profile.get(key)
+            if key == "ratio" and value is None:
+                continue
             if type(value) not in (float, int) or not low <= value <= high:
                 raise ValueError("invalid_baselines")
             parsed[view][key] = float(value)
@@ -753,6 +779,7 @@ def compute_metrics(
     smoother: Optional[MetricSmoother] = None,
     baselines=None,
     world_landmarks=None,
+    timestamp=None,
 ) -> Optional[PostureMetrics]:
     landmarks = (
         pose_landmarks.landmark
@@ -770,30 +797,51 @@ def compute_metrics(
     points = adjust_shoulder_points(points)
 
     reference_side = pick_reference_side(points)
-    auto_view_mode, mode_confidence = detect_view_mode(points, reference_side)
-    view_mode = auto_view_mode if preferred_mode == "auto" else preferred_mode
+    # A hidden hip removes torso-dependent metrics, not the ear/shoulder pair.
+    sides = ("left", "right")
+    pairs = {}
+    for side in sides:
+        ear, shoulder = points[f"{side}_ear"], points[f"{side}_shoulder"]
+        confidence = min(ear.visibility, shoulder.visibility)
+        if confidence >= VISIBILITY_THRESHOLD and ear.y < shoulder.y:
+            pairs[side] = confidence
+    if reference_side is None:
+        reference_side = max(pairs, key=pairs.get, default=None)
+    now = time.monotonic() if timestamp is None else timestamp
+    if smoother:
+        if smoother.last_timestamp is not None and not 0 <= now - smoother.last_timestamp <= 1:
+            smoother.reset()
+        smoother.last_timestamp = now
+    yaw = shoulder_angle(world_landmarks, landmark_indexes)
+    if yaw is None:
+        auto_view_mode, mode_confidence = detect_view_mode(points, reference_side)
+    else:
+        auto_view_mode = "front" if yaw <= 30 else "side" if yaw >= 60 else None
+        mode_confidence = min(1.0, abs(yaw - 45) / 45)
+    if preferred_mode == "auto":
+        if smoother:
+            auto_view_mode = smoother.tracking.direction(auto_view_mode)
+        view_mode = auto_view_mode or "unknown"
+    else:
+        view_mode = preferred_mode
     mode_source = "auto" if preferred_mode == "auto" else "manual"
     face_center = build_face_center(points)
-    frontal_visibility_ok = all(
-        points[name].visibility >= VISIBILITY_THRESHOLD
-        for name in (
-            "nose",
-            "left_ear",
-            "right_ear",
-            "left_shoulder",
-            "right_shoulder",
-            "left_hip",
-            "right_hip",
-        )
-    ) and face_center is not None and all(
-        points[f"{side}_ear"].y < points[f"{side}_shoulder"].y < points[f"{side}_hip"].y
-        for side in ("left", "right")
-    ) and points["left_shoulder"].x != points["right_shoulder"].x
-    side_visibility_ok = reference_side is not None and all(
-        points[f"{reference_side}_{name}"].visibility >= VISIBILITY_THRESHOLD
-        for name in ("ear", "shoulder", "hip")
+    frontal_visibility_ok = (
+        len(pairs) == 2 and face_center is not None
+        and points["nose"].visibility >= VISIBILITY_THRESHOLD
+        and points["left_shoulder"].x != points["right_shoulder"].x
     )
-    visibility_ok = frontal_visibility_ok if view_mode == "front" else side_visibility_ok
+    side_visibility_ok = reference_side in pairs
+    required_sides = sides if view_mode == "front" else (reference_side,) if reference_side else ()
+    torso_visible = bool(required_sides) and all(
+        points[f"{side}_hip"].visibility >= VISIBILITY_THRESHOLD for side in required_sides
+    )
+    geometry_ok = not torso_visible or all(
+        points[f"{side}_shoulder"].y < points[f"{side}_hip"].y for side in required_sides
+    )
+    visibility_ok = geometry_ok and (
+        frontal_visibility_ok if view_mode == "front" else view_mode == "side" and side_visibility_ok
+    )
 
     shoulder_mid = midpoint(points["left_shoulder"], points["right_shoulder"])
     hip_mid = midpoint(points["left_hip"], points["right_hip"])
@@ -884,6 +932,11 @@ def compute_metrics(
             f"{reference_side}_hip",
         ) if reference_side is not None else ()
 
+    if not torso_visible:
+        upper_body_tilt_deg = hip_mid = chest_center = None
+        forward_ratio = side_head_forward_ratio = None
+        required_names = tuple(name for name in required_names if not name.endswith("_hip"))
+
     low_visibility_count = sum(
         points[name].visibility < VISIBILITY_THRESHOLD for name in required_names
     )
@@ -898,9 +951,34 @@ def compute_metrics(
         points[name].visibility >= VISIBILITY_THRESHOLD
         for name in ("left_shoulder", "right_shoulder")
     )
-    measurement_ok = visibility_ok and neck_angle_deg is not None and upper_body_tilt_deg is not None
-    if smoother is not None and not measurement_ok:
-        smoother.reset()
+    if not torso_visible and view_mode == "side":
+        shoulder_measurement_ok = False
+    measurement_ok = visibility_ok and neck_angle_deg is not None and (
+        not torso_visible or upper_body_tilt_deg is not None
+    )
+    visible = {name for name, point in points.items() if point.visibility >= VISIBILITY_THRESHOLD}
+    direction, pitch, head_yaw = head_pose(
+        world_landmarks, landmark_indexes, visible, smoother.tracking.head if smoother else "unknown"
+    )
+    if smoother:
+        smoother.tracking.head = direction
+    reason = None
+    if not measurement_ok:
+        reason = "orientation" if view_mode == "unknown" else "geometry"
+        if view_mode != "unknown":
+            sides = ["left", "right"]
+            for joint in ("ear", "shoulder"):
+                sides = [side for side in sides if points[f"{side}_{joint}"].visibility >= VISIBILITY_THRESHOLD]
+                if len(sides) < (2 if view_mode == "front" else 1):
+                    reason = joint
+                    break
+    if direction in ("left", "right", "down") and reason not in ("shoulder", "orientation"):
+        measurement_ok = False
+        reason = "head_" + direction
+    if not measurement_ok:
+        tracking_score = 0
+        if smoother:
+            smoother.reset(keep_direction=True)
     if smoother is not None and measurement_ok:
         (
             neck_angle_deg,
@@ -916,7 +994,7 @@ def compute_metrics(
             ("asymmetry_deg", asymmetry_deg),
             ("head_forward_z", head_forward_offset_z),
             ("forward_ratio", forward_ratio),
-        ), view=(view_mode, reference_side if view_mode == "side" else None))
+        ), view=(view_mode, reference_side if view_mode == "side" else None, torso_visible))
         shoulder_tilt_deg = shoulder_tilt_deg or 0.0
         asymmetry_deg = asymmetry_deg or 0.0
 
@@ -925,7 +1003,7 @@ def compute_metrics(
         fhp_grade = turtle_neck = turtle_neck_score = None
         neck_score = shoulder_score = trunk_score = total_score = None
         classification = "Unavailable"
-        feedback_message = UNAVAILABLE_MESSAGE
+        feedback_message = MESSAGES[reason]
         corrections = []
     elif view_mode == "side":
         side_head_forward_ratio = forward_ratio
@@ -934,9 +1012,12 @@ def compute_metrics(
         if baseline:
             # Align the first grade boundary with the dashboard's 8° neck margin.
             angle = NECK_GRADE0_DEG + 8.0 + (angle - baseline["angle"])
-            ratio = max(0.0, ratio - baseline["ratio"])
+            if ratio is not None and "ratio" in baseline:
+                ratio = max(0.0, ratio - baseline["ratio"])
         fhp_grade = compute_fhp_grade_side(angle, ratio)
-        neck_score = clamp_score(0.65 * score_cva_smooth(angle) + 0.35 * score_shf_smooth(ratio))
+        neck_score = score_cva_smooth(angle)
+        if ratio is not None:
+            neck_score = clamp_score(0.65 * neck_score + 0.35 * score_shf_smooth(ratio))
     else:
         depth = head_forward_offset_z
         if baseline:
@@ -945,6 +1026,9 @@ def compute_metrics(
         neck_score = score_head_forward_z_smooth(depth)
 
     if measurement_ok:
+        if smoother:
+            key = (view_mode, reference_side if view_mode == "side" else None, torso_visible)
+            fhp_grade = smoother.tracking.stabilize(fhp_grade, key, now)
         turtle_neck = fhp_grade >= 1
         neck_status = _FHP_GRADE_STATUS[fhp_grade]
         shoulder_score = score_inverse_threshold(
@@ -958,7 +1042,7 @@ def compute_metrics(
             TRUNK_NORMAL_THRESHOLD,
             TRUNK_WARNING_THRESHOLD,
             severe_step=2.5,
-        )
+        ) if torso_visible else None
         turtle_neck_score = neck_score if forward_head_measurement_ok else None
 
         components = [(neck_score, TOTAL_SCORE_WEIGHTS["neck"]), (trunk_score, TOTAL_SCORE_WEIGHTS["trunk"])]
@@ -970,7 +1054,11 @@ def compute_metrics(
             shoulder_tilt_deg if shoulder_measurement_ok else None,
             SHOULDER_NORMAL_THRESHOLD, SHOULDER_WARNING_THRESHOLD, higher_is_better=False,
         )
-        trunk_status = classify_metric(upper_body_tilt_deg, TRUNK_NORMAL_THRESHOLD, TRUNK_WARNING_THRESHOLD, higher_is_better=False)
+        if not shoulder_measurement_ok:
+            shoulder_status = "Good"
+        trunk_status = classify_metric(
+            upper_body_tilt_deg, TRUNK_NORMAL_THRESHOLD, TRUNK_WARNING_THRESHOLD, higher_is_better=False
+        ) if torso_visible else "Good"
         corrections = [
             ("neck", neck_status, neck_score, TOTAL_SCORE_WEIGHTS["neck"]),
             ("body", trunk_status, trunk_score, TOTAL_SCORE_WEIGHTS["trunk"]),
@@ -989,7 +1077,7 @@ def compute_metrics(
         )
     target = select_correction(corrections)
     prediction = None
-    if measurement_ok and view_mode == "front":
+    if measurement_ok and torso_visible and view_mode == "front":
         prediction = classify_trunk(world_landmarks, landmark_indexes)
     # The model has no neck labels. Change coaching order only, preserving FHP evidence.
     trunk_first = (target == "neck" and prediction is not None
@@ -1034,6 +1122,8 @@ def compute_metrics(
         correction_target=target,
         trunk_prediction=prediction,
         trunk_first=trunk_first,
+        view_angle_deg=yaw, measurement_reason=reason,
+        head_direction=direction, head_pitch_deg=pitch, head_yaw_deg=head_yaw,
     )
 
 
@@ -1043,7 +1133,7 @@ def analyze_posture(frame, *, smoother: Optional[MetricSmoother] = None) -> dict
     return analyze_landmarks(frame, results, smoother)
 
 
-def analyze_landmarks(frame, results, smoother, baselines=None):
+def analyze_landmarks(frame, results, smoother, baselines=None, timestamp=None):
     pose_landmarks = results.pose_landmarks[0] if results.pose_landmarks else None
     worlds = getattr(results, "pose_world_landmarks", None)
     metrics = compute_metrics(
@@ -1054,6 +1144,7 @@ def analyze_landmarks(frame, results, smoother, baselines=None):
         landmark_indexes=POSE_LANDMARKS,
         smoother=smoother,
         baselines=baselines,
+        timestamp=timestamp,
     )
     data = build_api_result(metrics)
     data["calibrated"] = data["measurement_ok"] and data["view_mode"] in (baselines or {})
@@ -1073,6 +1164,7 @@ def extract_upper_body_coordinates(
 ) -> Dict[str, Tuple[int, int, float]]:
     coordinates = {
         name: (point.x, point.y, point.z) for name, point in metrics.points.items()
+        if metrics.trunk_score is not None or not name.endswith("_hip")
     }
     if metrics.face_center is not None:
         coordinates["face_center"] = (

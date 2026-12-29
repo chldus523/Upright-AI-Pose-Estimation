@@ -53,13 +53,21 @@ function normalizeBackendStatus(status) {
 }
 
 function mapBackendPayload(payload) {
+  var partial = payload.measurement_mode === "upper_body";
   var measured = payload.measurement_ok !== false && payload.has_pose !== false &&
     payload.forward_head_measurement_ok !== false && Boolean(payload.visibility_ok) &&
-    [payload.total_score, payload.neck_angle_deg, payload.upper_body_tilt_deg].every(Number.isFinite);
+    [payload.total_score, payload.neck_angle_deg].every(Number.isFinite) &&
+    (partial || Number.isFinite(payload.upper_body_tilt_deg));
   var shoulderMeasured = measured && payload.shoulder_measurement_ok !== false &&
     Number.isFinite(payload.shoulder_tilt_deg);
   return {
     status: measured ? normalizeBackendStatus(payload.status) : "Unavailable",
+    measurement_mode: measured ? (partial ? "upper_body" : "full") : "unavailable",
+    head_direction: payload.head_direction || "unknown",
+    head_pitch_deg: payload.head_pitch_deg ?? null,
+    head_yaw_deg: payload.head_yaw_deg ?? null,
+    measurement_reason: payload.measurement_reason || null,
+    view_angle_deg: payload.view_angle_deg ?? null,
     calibrated: measured && payload.calibrated === true,
     head_forward_z: measured ? payload.head_forward_z : null,
     forward_ratio: measured ? payload.forward_ratio : null,
@@ -67,7 +75,7 @@ function mapBackendPayload(payload) {
     total_score: measured ? payload.total_score : null,
     neck_angle: measured ? payload.neck_angle_deg : null,
     shoulder_tilt: shoulderMeasured ? payload.shoulder_tilt_deg : null,
-    body_tilt: measured ? payload.upper_body_tilt_deg : null,
+    body_tilt: measured && !partial ? payload.upper_body_tilt_deg : null,
     feedback: payload.feedback_message || "",
     correction_target: measured ? payload.correction_target : null,
     correction_message: measured ? payload.correction_message || "" : "",

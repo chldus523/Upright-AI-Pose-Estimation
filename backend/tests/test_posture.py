@@ -69,12 +69,15 @@ class PostureTests(unittest.TestCase):
         self.assertEqual(side.side_head_forward_ratio, 0.0)
         self.assertFalse(metrics(landmarks, mode="front").visibility_ok)
 
-    def test_out_of_frame_hip_invalidates_measurement(self):
+    def test_out_of_frame_hip_enables_upper_body(self):
         landmarks = make_landmarks()
         landmarks[POSE_LANDMARKS["left_hip"]].y = 1.2
         result = build_api_result(metrics(landmarks, mode="front"))
         self.assertTrue(result["has_pose"])
-        self.assertFalse(result["measurement_ok"])
+        self.assertTrue(result["measurement_ok"])
+        self.assertEqual(result["measurement_mode"], "upper_body")
+        self.assertIsNone(result["trunk_score"])
+        self.assertIsNone(result["upper_body_tilt_deg"])
         self.assertIsNone(result["correction_target"])
 
     def test_side_view_can_measure_without_both_shoulders(self):
