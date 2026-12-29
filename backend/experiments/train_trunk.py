@@ -14,22 +14,14 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
 
+if __package__:
+    from .trunk import FEATURES, JOINTS, LABELS, features
+else:
+    from trunk import FEATURES, JOINTS, LABELS, features
+
 HERE = Path(__file__).resolve().parent
 CACHE = HERE.parent / ".cache/ml"
 URL = "https://zenodo.org/api/records/14230872/files/data.csv/content"
-LABELS = ["TLB", "TLF", "TLL", "TLR", "TUP"]
-JOINTS = ["left_shoulder", "right_shoulder", "left_hip", "right_hip"]
-FEATURES = ["torso_x", "torso_y", "torso_z", "shoulder_y", "shoulder_z", "hip_y", "hip_z"]
-
-
-def features(points):
-    left, right, hip_l, hip_r = np.moveaxis(points, -2, 0)
-    trunk = (left + right - hip_l - hip_r) / 2
-    shoulder, hip = left - right, hip_l - hip_r
-    scale = np.linalg.norm(shoulder, axis=-1, keepdims=True)
-    if not np.isfinite(points).all() or np.any(scale < 1e-6):
-        raise ValueError("Invalid pose")
-    return np.concatenate([trunk, shoulder[..., 1:], hip[..., 1:]], axis=-1) / scale
 
 
 def dataset():
