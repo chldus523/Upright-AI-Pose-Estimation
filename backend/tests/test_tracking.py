@@ -48,3 +48,35 @@ class TrackingTests(unittest.TestCase):
             data = build_api_result(compute_metrics(points, 640, 480, POSE_LANDMARKS, "front"))
             self.assertEqual(data["measurement_reason"], joint)
             self.assertFalse(data["measurement_ok"])
+
+    def test_ambiguous_view_expires_and_reacquires(self):
+        state = Tracking()
+        self.assertEqual(state.direction("front", 0), "front")
+        self.assertEqual(state.direction(None, .1), "front")
+        self.assertEqual(state.direction(None, .9), "front")
+        self.assertIsNone(state.direction(None, 1.2))
+        self.assertEqual(state.direction("side", 1.3), "side")
+
+    def test_borderline_shoulders_require_support(self):
+        coords = world(0)
+        coords[11].z = .36
+        pose = make_landmarks()
+        def view():
+            return compute_metrics(pose, 640, 480, POSE_LANDMARKS, world_landmarks=coords).view_mode
+        self.assertEqual(view(), "oblique")
+        coords[11].z = .5
+        pose[11].z = .8
+        self.assertEqual(view(), "side")
+        pose[11].z = 0
+        coords[11].z = .5
+        coords[23].z = .5
+        self.assertEqual(view(), "side")
+        pose[23].visibility = 0
+        self.assertEqual(view(), "oblique")
+
+    def test_depth_fallback_and_hidden_ear(self):
+        pose = make_landmarks()
+        pose[7].visibility = 0
+        self.assertEqual(compute_metrics(pose, 640, 480, POSE_LANDMARKS).view_mode, "front")
+        pose[11].z = .8
+        self.assertEqual(compute_metrics(pose, 640, 480, POSE_LANDMARKS).view_mode, "side")

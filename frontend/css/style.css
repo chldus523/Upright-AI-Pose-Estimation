@@ -499,7 +499,7 @@ video {
   width: 100%;
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(280px, 0.9fr);
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 0.85fr);
   grid-template-rows: auto auto;
   gap: 22px;
 }
@@ -549,7 +549,7 @@ video {
 .webcam-stage {
   position: relative;
   overflow: hidden;
-  min-height: 455px;
+  min-height: 540px;
   border-radius: 22px;
   background: var(--camera-bg);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -564,13 +564,13 @@ video {
 }
 
 .webcam-video {
-  object-fit: cover;
+  object-fit: contain;
   opacity: 0.84;
   background: var(--camera-bg);
 }
 
 .webcam-grid {
-  min-height: 455px;
+  min-height: 540px;
   background-image:
     linear-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px),
     linear-gradient(90deg, rgba(255, 255, 255, 0.06) 1px, transparent 1px);
@@ -1963,11 +1963,11 @@ video {
   }
 
   .webcam-stage {
-    min-height: 320px;
+    min-height: 420px;
   }
 
   .webcam-grid {
-    min-height: 320px;
+    min-height: 420px;
   }
 
   .scan-frame {
@@ -2592,7 +2592,8 @@ video {
 .posture-measurements tbody tr:last-child > * { border-bottom: 0; }
 #report-chart-empty a { margin-top: 8px; color: var(--brand-dark); text-decoration: underline; }
 @media (max-width: 768px) {
-  .workspace-grid .webcam-stage { min-height: 360px; }
+  .workspace-grid .webcam-stage,
+  .workspace-grid .webcam-grid { min-height: 420px; }
   body:has(.workspace-grid) .sidebar-summary-panel { display: none; }
 }
 

@@ -6,20 +6,12 @@ from pathlib import Path
 
 import numpy as np
 
+if __package__:
+    from .pose_features import FEATURES, JOINTS, features, world_points
+else:
+    from pose_features import FEATURES, JOINTS, features, world_points
+
 LABELS = ["TLB", "TLF", "TLL", "TLR", "TUP"]
-JOINTS = ["left_shoulder", "right_shoulder", "left_hip", "right_hip"]
-FEATURES = ["torso_x", "torso_y", "torso_z", "shoulder_y", "shoulder_z", "hip_y", "hip_z"]
-
-
-def features(points):
-    left, right, hip_l, hip_r = np.moveaxis(points, -2, 0)
-    trunk = (left + right - hip_l - hip_r) / 2
-    shoulder, hip = left - right, hip_l - hip_r
-    scale = np.linalg.norm(shoulder, axis=-1, keepdims=True)
-    if not np.isfinite(points).all() or np.any(scale < 1e-6):
-        raise ValueError("Invalid pose")
-    return np.concatenate([trunk, shoulder[..., 1:], hip[..., 1:]], axis=-1) / scale
-
 
 
 @lru_cache(maxsize=1)
@@ -46,8 +38,7 @@ def classify_trunk(world, indexes):
     if model is None:
         return None
     try:
-        points = np.array([[getattr(world[indexes[j]], axis, None) for axis in "xyz"]
-                           for j in JOINTS], dtype=float)
+        points = world_points(world, indexes, JOINTS)
         # Avoid side-on poses, even when the visibility heuristic chose front.
         shoulders = points[0] - points[1]
         if abs(shoulders[0]) <= abs(shoulders[2]):

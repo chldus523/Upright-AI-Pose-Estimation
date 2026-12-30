@@ -315,7 +315,7 @@ The API also returns `correction_target` and `correction_message`. It ranks meas
 
 Live coaching additionally compares the measured angles with the saved baseline for the current camera view. A drop in neck angle of 8° or an increase in shoulder or trunk tilt of 4° or 5°, respectively, can trigger a warning even when the absolute score is good. The same deviation must persist for three seconds. A confirmed deviation uses 65% of the entry threshold for release, and audio alerts are at least 12 seconds apart. A tracking gap or view change restarts the timing. Calibration widens each personal margin slightly when stable samples are noisy, within caps of 2°, 1.5°, and 2° for neck, shoulder, and trunk. A side view can save neck and trunk baselines with an obscured shoulder. That shoulder is excluded from personal comparisons until a baseline can be measured. Live WebSocket neck grades and scores use the saved reference for the detected view. Front scoring uses the change in nose depth relative to the shoulder midpoint. Side scoring uses the drop in neck angle (first boundary at 8°) and increase in horizontal ear offset relative to torso height. The displayed measurements remain unadjusted. Still-image analysis and sessions without a reference use the default scoring rules.
 
-The browser stores separate front and side references in local storage and resends them on connection. They are shared by anyone using that browser profile. Recalibrate after changing the user or camera position. Sampling requires at least six valid frames over three seconds. A gap over one second, lost tracking, a view change or excessive movement restarts collection. The initial spread limits for depth and side offset are 0.04 and 0.08 respectively. These are engineering defaults requiring validation with real users.
+The browser stores separate front, oblique and side references in local storage and resends them on connection. They are shared by anyone using that browser profile. Recalibrate after changing the user or camera position. Sampling requires at least six valid frames over three seconds. A gap over one second, lost tracking, a view change or excessive movement restarts collection. The initial spread limits for depth and side offset are 0.04 and 0.08 respectively. These are engineering defaults requiring validation with real users.
 
 The score combines **neck alignment, shoulder imbalance, and upper-body tilt** using a weighted sum. Scores near 80 receive a small adjustment to keep the distribution stable for typical seated postures.
 
@@ -444,9 +444,21 @@ cd /path/to/upright/backend
 ### Camera direction and tracking diagnostics
 
 Automatic mode estimates shoulder rotation from MediaPipe world X and Z coordinates.
-Angles up to 30° indicate front and angles from 60° indicate side. Intermediate angles
-retain the previous direction or report unknown at startup. Missing world coordinates
-fall back to visibility. Streaming requires five consecutive frames to switch directions.
+The initial view is front up to 20°, oblique between 20° and 60°, and side
+from 60°. Near a profile (50° or more initially), corroborating hip rotation,
+image landmark depth or one-sided occlusion can select side earlier.
+Streaming uses a 3° margin and five consecutive frames to switch. Missing
+geometry holds the previous view for up to one second. Manual CLI modes include
+`--mode oblique`.
+
+The API returns `view_mode: oblique` for diagonal views. This requires a visible
+nose, both shoulders and at least one usable ear/shoulder pair. The oblique
+reference stores both z and angle. Neck score and grade blend the front depth
+and ear/shoulder angle estimates. The angle weight increases from 20% to 80%
+as shoulder rotation increases, with equal weights at 40°. These engineering
+defaults require validation with labeled diagonal poses. The trunk classifier
+remains front-only.
+
 FHP grade changes require 1 s of sustained worsening or 1.5 s of recovery. Continuous
 scores still update independently so the existing audio timer runs in parallel.
 
@@ -482,3 +494,5 @@ head_right or head_down. Scoring, calibration sampling, session recording and
 alerts pause. Missing 3D geometry yields unknown and leaves normal posture
 checks in place. These initial thresholds have not been validated on a labeled
 head movement dataset. Camera height and occluded ears can affect the estimates.
+
+[거북목 전용 특징 설계와 검증 범위](docs/fhp-features.md)

@@ -1,73 +1,142 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Upright AI | 자세 코칭</title>
-  <link rel="stylesheet" href="css/style.css?v=6">
-  <link rel="stylesheet" href="css/landing.css?v=6">
+  <meta name="theme-color" content="#f4f2e9">
+  <title>Upright AI | Move well. Feel better.</title>
+  <link rel="stylesheet" href="css/style.css?v=8">
+  <link rel="stylesheet" href="css/landing.css?v=10">
 </head>
 <body class="landing-body">
-  <header class="landing-header">
-    <nav class="landing-nav" aria-label="주 메뉴">
-      <a href="#" class="nav-brand">
-        <div class="nav-brand-mark" aria-hidden="true">
-          <svg class="nav-brand-mark-svg" viewBox="0 0 64 64" role="img">
-            <defs>
-              <linearGradient id="landingBrandGradientNav" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="#bfcea9"></stop>
-                <stop offset="55%" stop-color="#789363"></stop>
-                <stop offset="100%" stop-color="#405c36"></stop>
-              </linearGradient>
-            </defs>
-            <rect x="6" y="6" width="52" height="52" rx="18" fill="rgba(14,124,102,0.16)"></rect>
-            <path d="M20 19v18c0 8 4.8 12 12 12s12-4 12-12V19" fill="none" stroke="url(#landingBrandGradientNav)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"></path>
-            <path d="M26 18h12" fill="none" stroke="#0f5f51" stroke-width="4" stroke-linecap="round"></path>
-            <circle cx="44" cy="20" r="4" fill="#0f5f51"></circle>
-          </svg>
-        </div>
-        <span>Upright AI</span>
+  <header class="landing-header" id="landingNav">
+    <nav class="landing-nav" aria-label="Main navigation">
+      <a href="#top" class="nav-brand" aria-label="Upright AI home">
+        <span class="nav-brand-mark" aria-hidden="true"><svg viewBox="0 0 36 36"><path d="M9 7v12a9 9 0 0 0 18 0V7M13 8h10"/><circle cx="25" cy="9" r="2"/></svg></span>
+        <span>upright<span class="brand-ai">.ai</span></span>
       </a>
       <div class="landing-links">
-        <a href="#how-it-works">사용 방법</a>
-        <a href="pages/guide.html">자세 가이드</a>
+        <a href="#approach">Our approach</a>
+        <a href="pages/guide.html">Movement guide</a>
+        <button class="language-toggle" type="button" aria-label="Switch language to Korean">한국어</button>
+        <a class="nav-cta start-check" href="#screening">Open posture check <span aria-hidden="true">↗</span></a>
       </div>
     </nav>
   </header>
 
-  <main class="landing-shell">
-    <section class="landing-intro">
-      <div>
-        <h1>앉아 있는 동안,<br>자세가 흐트러지면 알려드려요</h1>
-        <p>웹캠으로 목과 어깨, 상체 정렬을 확인하고 세션이 끝나면 측정 결과를 돌아볼 수 있어요.</p>
+  <main class="landing-shell" id="top">
+    <section class="landing-intro" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="hero-kicker"><span class="live-dot"></span> POSTURE, IN MOTION</p>
+        <h1 id="hero-title">Move with<br><em>your body.</em></h1>
+        <p class="hero-description">Posture is more than a straight line. Notice the small shifts, find a little more ease, and make room for movement throughout your day.</p>
         <div class="landing-actions">
-          <a class="btn btn-primary" href="pages/dashboard.html?autostart=1">자세 교정 시작</a>
-          <a class="btn btn-secondary" href="pages/dashboard.html?demo=1">데모 보기</a>
+          <a class="hero-button start-check" href="#screening">Begin your check <span aria-hidden="true">↗</span></a>
+          <a class="text-link" href="#approach">Explore the approach <span aria-hidden="true">↓</span></a>
         </div>
+        <p class="hero-footnote"><span aria-hidden="true">◎</span> Runs locally in your browser · No account needed</p>
       </div>
-      <figure class="landing-preview">
-        <a href="pages/dashboard.html?demo=1">
-          <img src="assets/images/dashboard-preview.png" width="1440" height="1600"
-               alt="예시 자세 점수와 측정값, 분석 기록이 표시된 데모 대시보드">
-        </a>
-        <figcaption>대시보드 예시 · 샘플 데이터</figcaption>
+
+      <figure class="landing-visual" aria-label="An animated anatomical figure gently moving through a seated posture">
+        <div class="visual-topline"><span>THE BODY, IN BALANCE</span><span>01 — 03</span></div>
+        <div class="anatomy-scene">
+          <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+          <div class="scene-label label-neck"><span></span> cervical alignment</div>
+          <div class="scene-label label-shoulder"><span></span> shoulder line</div>
+          <svg class="anatomy-figure" viewBox="0 0 420 500" role="img" aria-labelledby="figure-title figure-desc">
+            <title id="figure-title">A body in motion</title>
+            <desc id="figure-desc">A softly animated skeleton with a floral crown moves through a seated position.</desc>
+            <defs>
+              <linearGradient id="bone-fill" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fbf8ed"/><stop offset="1" stop-color="#d9e3c8"/></linearGradient>
+              <radialGradient id="joint-fill"><stop stop-color="#c6d6a9"/><stop offset="1" stop-color="#81976a"/></radialGradient>
+              <filter id="bone-shadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#17251d" flood-opacity=".3"/></filter>
+            </defs>
+            <g class="figure-rig" filter="url(#bone-shadow)">
+              <g class="figure-head">
+                <g class="head-garland">
+                  <path class="garland-stem" d="M169 91c8-23 21-33 34-27 13-12 30-7 34 13 5 4 8 10 9 17"/>
+                  <path class="garland-leaf" d="M178 77c-12-11-18-4-12 5m49-17c-2-14 8-17 13-5m15 16c12-8 17-1 8 8"/>
+                  <g class="flower flower-a"><circle r="8"/><circle class="flower-core" r="3"/></g>
+                  <g class="flower flower-b"><circle r="7"/><circle class="flower-core" r="2.5"/></g>
+                  <g class="flower flower-c"><circle r="9"/><circle class="flower-core" r="3"/></g>
+                </g>
+                <path class="bone skull" d="M207 63c-17-2-29 9-30 25l-1 12c-1 10 4 16 12 20l3 15c1 5 6 8 11 7l18-4c8-2 13-8 13-16l-1-28c-1-17-9-28-25-31Z"/>
+                <path class="bone" d="M178 89c-8 1-12 7-10 14 2 6 7 8 12 6M188 131l2 16 20 3 8-18"/>
+                <path class="detail" d="m181 101 13 2m-11 8 10 1m11-18 5 1"/>
+                <circle class="joint" cx="200" cy="144" r="6"/>
+              </g>
+              <g class="figure-torso">
+                <path class="bone spine" d="M199 149c-5 19 8 26 4 42s7 24 2 40 5 20 2 35"/>
+                <path class="bone rib" d="M201 166c-17-9-35-5-43 7 3 9 19 14 42 12m-39-10c13 3 24 7 39 8m-36 6c-7 12-2 24 8 28 10 4 23 1 35-5m-40 1c12 2 23 5 38 4m-29 9c-7 10-4 20 6 25 9 4 21 3 31-2"/>
+                <path class="bone rib" d="M205 166c17-9 35-5 43 7-3 9-19 14-42 12m39-10c-13 3-24 7-39 8m36 6c7 12 2 24-8 28-10 4-23 1-35-5m40 1c-12 2-23 5-38 4m29 9c7 10 4 20-6 25-9 4-21 3-31-2"/>
+                <path class="bone" d="M179 153c-11 2-20 8-26 18m91-18c11 2 20 8 26 18"/>
+                <circle class="joint" cx="201" cy="164" r="5"/><circle class="joint" cx="205" cy="188" r="5"/><circle class="joint" cx="207" cy="213" r="5"/><circle class="joint" cx="207" cy="239" r="5"/>
+                <path class="bone pelvis" d="M177 252c-8 8-9 21-3 31l17 11 16-8 17 8 17-11c6-10 5-23-3-31l-31 6-30-6Z"/>
+                <circle class="joint" cx="191" cy="282" r="6"/><circle class="joint" cx="224" cy="282" r="6"/>
+              </g>
+              <g class="figure-arm arm-left">
+                <path class="bone" d="M158 173 130 204"/><path class="bone" d="M130 204 111 247"/>
+                <circle class="joint" cx="158" cy="173" r="7"/><circle class="joint" cx="130" cy="204" r="6"/><circle class="joint" cx="111" cy="247" r="6"/>
+                <path class="bone hand" d="m111 247-13 8m13-8-14 1m14-1-10-8"/>
+              </g>
+              <g class="figure-arm arm-right">
+                <path class="bone" d="M247 173 274 205"/><path class="bone" d="M274 205 294 246"/>
+                <circle class="joint" cx="247" cy="173" r="7"/><circle class="joint" cx="274" cy="205" r="6"/><circle class="joint" cx="294" cy="246" r="6"/>
+                <path class="bone hand" d="m294 246 13 8m-13-8 14 1m-14-1 10-8"/>
+              </g>
+              <g class="figure-leg leg-left">
+                <path class="bone" d="M191 286 167 340 156 395"/><path class="bone" d="M156 395 139 440"/>
+                <circle class="joint" cx="167" cy="340" r="7"/><circle class="joint" cx="156" cy="395" r="6"/>
+                <path class="bone foot" d="m139 440-28 7 4 7h47"/>
+              </g>
+              <g class="figure-leg leg-right">
+                <path class="bone" d="M224 286 248 339 259 394"/><path class="bone" d="M259 394 276 440"/>
+                <circle class="joint" cx="248" cy="339" r="7"/><circle class="joint" cx="259" cy="394" r="6"/>
+                <path class="bone foot" d="m276 440 28 7-4 7h-47"/>
+              </g>
+            </g>
+          </svg>
+          <div class="motion-trail"></div>
+          <div class="scene-caption"><span class="caption-mark">✳</span><span><strong>Small shifts matter.</strong><br>Notice. Reset. Keep going.</span></div>
+        </div>
+        <div class="visual-bottomline"><span>LIVE POSTURE MODEL</span><span class="visual-status"><i></i> IN MOTION</span></div>
       </figure>
     </section>
 
-    <section class="landing-steps" id="how-it-works">
-      <h2>사용 방법</h2>
-      <ol>
-        <li><strong>카메라 켜기</strong><p>머리부터 골반까지 보이도록 앉고 카메라 권한을 허용하세요.</p></li>
-        <li><strong>교정 받기</strong><p>자세가 흐트러지면 화면에서 먼저 조정할 부위를 확인하세요.</p></li>
-        <li><strong>세션 돌아보기</strong><p>코칭을 종료하면 측정 시간과 경고 시간을 볼 수 있어요.</p></li>
-      </ol>
+    <section class="landing-approach" id="approach">
+      <div class="approach-heading"><p class="section-kicker">A GENTLER KIND OF FEEDBACK</p><h2>Good posture isn’t a pose.<br><em>It’s the freedom to move.</em></h2></div>
+      <div class="approach-cards">
+        <article class="approach-card"><span class="card-index">01 / NOTICE</span><div class="card-icon icon-scan">⌁</div><h3>See your patterns</h3><p>Track head, shoulder and upper-body alignment while you work, right in your browser.</p></article>
+        <article class="approach-card"><span class="card-index">02 / RESET</span><div class="card-icon icon-pulse">↗</div><h3>Get a gentle nudge</h3><p>Personal calibration helps the guidance make sense for your body and your setup.</p></article>
+        <article class="approach-card"><span class="card-index">03 / REFLECT</span><div class="card-icon icon-orbit">◌</div><h3>Build awareness</h3><p>Review your sessions and notice how small adjustments add up over time.</p></article>
+      </div>
+    </section>
+
+    <section class="landing-cta">
+      <div><p class="section-kicker">YOUR DESK. YOUR RHYTHM.</p><h2>Make a little space<br>for your body.</h2></div>
+      <a class="hero-button start-check" href="#screening">Start a posture check <span aria-hidden="true">↗</span></a>
     </section>
   </main>
-
-  <footer class="landing-footer">
-    <span>Upright AI</span>
-    <a href="pages/report.html">리포트</a>
-    <a href="pages/guide.html">자세 가이드</a>
-  </footer>
+  <div class="screening-overlay" id="screening" aria-hidden="true">
+    <div class="screening-carrier" aria-hidden="true"></div>
+    <section class="screening-dialog" role="dialog" aria-modal="true" aria-labelledby="screening-title" aria-describedby="screening-help">
+      <div class="screening-art" aria-hidden="true">
+        <p class="screening-art-kicker">A MOMENT FOR YOU</p>
+        <p class="screening-art-note">Your answers stay<br>in this browser.</p>
+      </div>
+      <div class="screening-content">
+        <div class="screening-top"><span class="section-kicker">BEFORE WE BEGIN</span><button class="screening-close" type="button" aria-label="Close questionnaire">×</button></div>
+        <div class="screening-progress"><span id="screening-step-label">QUESTION 01 / 04</span><div><i id="screening-progress-fill"></i></div></div>
+        <h2 id="screening-title" tabindex="-1"></h2>
+        <p id="screening-help" class="screening-help"></p>
+        <div id="screening-options" class="screening-options"></div>
+        <div class="screening-footer"><button id="screening-back" class="screening-back" type="button">← Back</button><button id="screening-next" class="screening-next" type="button" disabled>Continue <span>→</span></button></div>
+        <button id="screening-skip" class="screening-skip" type="button">Skip for now</button>
+      </div>
+    </section>
+  </div>
+  <footer class="landing-footer"><a href="#top" class="footer-brand">upright<span>.ai</span></a><span>Move well, one moment at a time.</span><div><a href="pages/guide.html">Guide</a><a href="pages/report.html">Reports</a></div></footer>
+  <script src="js/i18n.js?v=4"></script>
+  <script src="js/screening.js?v=3"></script>
 </body>
 </html>

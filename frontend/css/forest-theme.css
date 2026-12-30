@@ -1,0 +1,191 @@
+:root {
+  --bg: #043b25;
+  --surface: #0b482e;
+  --surface-green: #164d34;
+  --deep-green: #022d1c;
+  --camera-bg: #082c1d;
+  --surface-alt: #123f2b;
+  --text: #e8ecd9;
+  --muted: #bdcbb5;
+  --line: rgba(193, 218, 137, .22);
+  --brand: #b9dc83;
+  --brand-dark: #d2e89f;
+  --good: #b8dc83;
+  --warning: #e0c783;
+  --critical: #e68b78;
+  --accent: #c8dda5;
+  --shadow: 0 16px 42px rgba(0, 18, 10, .14);
+  --radius-lg: 7px;
+  --radius-md: 6px;
+  --radius-sm: 4px;
+}
+
+body.forest-app { color: var(--text); background: var(--bg); font-family: "Avenir Next", Avenir, "Segoe UI", sans-serif; }
+.forest-app .app-shell { background: var(--bg); }
+.forest-app .sidebar { color: #e5ead8; background: #022f1e; border-right: 1px solid rgba(193,218,137,.16); }
+.forest-app .brand-mark { background: rgba(185,220,131,.12); border: 1px solid rgba(185,220,131,.25); }
+.forest-app .brand-mark-svg stop:first-child { stop-color: #d7e8b0; }
+.forest-app .brand-mark-svg stop:nth-child(2) { stop-color: #badb83; }
+.forest-app .brand-mark-svg stop:last-child { stop-color: #75965d; }
+.forest-app .brand-mark-svg path { stroke: #c8df9a; }
+.forest-app .brand-mark-svg circle { fill: #d6e9ae; }
+.forest-app .brand-copy h1 { color: #deebc6; font-family: "Iowan Old Style", Georgia, serif; font-weight: 500; letter-spacing: -.04em; }
+.forest-app .brand-home-link { width: fit-content; border-radius: 6px; color: inherit; cursor: pointer; transition: opacity .2s ease, transform .2s ease; }
+.forest-app .brand-home-link:hover { opacity: .86; transform: translateY(-1px); }
+.forest-app .brand-home-link:focus-visible { outline: 2px solid #b9dc83; outline-offset: 5px; }
+.forest-app .brand-copy p, .forest-app .nav-link span { color: #a8bea0; }
+.forest-app .nav-link { border-color: transparent; color: #c8d3c1; background: transparent; }
+.forest-app .nav-link:hover, .forest-app .nav-link.active { border-color: rgba(190,219,137,.35); color: #eff2df; background: rgba(190,219,137,.1); }
+.forest-app .sidebar-summary-panel, .forest-app .sidebar-note { border-color: rgba(193,218,137,.2); color: #d9e4c9; background: rgba(217,233,196,.055); }
+.forest-app .sidebar-mini-label, .forest-app .sidebar-mini-copy, .forest-app .sidebar-note { color: #afc0a5; }
+.forest-app .sidebar-summary-divider { background: rgba(193,218,137,.2); }
+.forest-app .sidebar-summary-stat { background: rgba(217,233,196,.06); }
+.forest-app .sidebar-summary-stat strong, .forest-app .sidebar-summary-top strong { color: #c2e18b; }
+.forest-app .main-content { color: var(--text); }
+.forest-app .topbar { border: 1px solid var(--line); color: var(--text); background: #0b482e; box-shadow: var(--shadow); }
+.forest-app .title-block h2 { color: #c1df8b; font-family: "Iowan Old Style", Georgia, serif; font-size: clamp(1.7rem, 3vw, 2.5rem); font-weight: 500; letter-spacing: -.055em; }
+.forest-app .title-block p, .forest-app .section-subtitle, .forest-app .card-header p { color: #bdcbb5; }
+.forest-app .card, .forest-app .summary-card, .forest-app .hero-copy, .forest-app .hero-showcase, .forest-app .feature-tile,
+.forest-app .score-panel, .forest-app .metric-card, .forest-app .history-panel, .forest-app .session-summary,
+.forest-app .guide-description-card, .forest-app .guide-main-image-card, .forest-app .guide-video-card,
+.forest-app .report-controls-card, .forest-app .chart-card {
+  border: 1px solid var(--line);
+  color: var(--text);
+  background: #0b482e;
+  box-shadow: var(--shadow);
+  border-radius: 7px;
+}
+.forest-app .card:hover, .forest-app .summary-card:hover, .forest-app .metric-card:hover { border-color: rgba(193,218,137,.42); box-shadow: 0 20px 46px rgba(0,18,10,.22); }
+.forest-app h3, .forest-app .section-title, .forest-app .card-header h3 { color: #d6e6b8; font-family: "Iowan Old Style", Georgia, serif; font-weight: 500; letter-spacing: -.025em; }
+.forest-app .btn, .forest-app .toggle-chip, .forest-app .badge, .forest-app .status-pill { border-color: rgba(193,218,137,.3); color: #dbe7c8; background: rgba(214,232,181,.07); }
+.forest-app .btn-primary, .forest-app .btn-primary:hover { border-color: #b9dc83; color: #073b26; background: #b9dc83; }
+.forest-app .btn-secondary:hover, .forest-app .toggle-chip:hover, .forest-app .toggle-chip.active { border-color: #b9dc83; color: #092f1e; background: #b9dc83; }
+.forest-app .status-dot { background: var(--good); }
+.forest-app .status-pill { color: #dbe7c8; }
+.forest-app .webcam-stage { min-height: 540px; border-color: rgba(193,218,137,.22); background: #062e1d; }
+.forest-app .webcam-video { object-fit: contain; background: #062e1d; }
+.forest-app .webcam-grid { min-height: 540px; background-image: linear-gradient(rgba(220,237,195,.045) 1px, transparent 1px),linear-gradient(90deg,rgba(220,237,195,.045) 1px,transparent 1px); }
+.forest-app .camera-state { color: #e8ecd9; background: rgba(3,43,27,.92); border: 1px solid rgba(193,218,137,.25); }
+.forest-app .camera-note, .forest-app .capture-meta, .forest-app .capture-meta span, .forest-app .filter-label, .forest-app .empty-state { color: #b9c9b0; }
+.forest-app .score-label, .forest-app .score-unit, .forest-app .score-condition { color: #c8d9b6; }
+.forest-app .score-value { color: #c3e28c; font-family: "Iowan Old Style", Georgia, serif; font-weight: 500; }
+.forest-app .score-ring { stroke: #b9dc83; }
+.forest-app .metric-card { border-color: rgba(193,218,137,.19); background: #104930; }
+.forest-app .metric-card strong, .forest-app .summary-card strong, .forest-app .session-summary-metrics dd { color: #d3e8a7; }
+.forest-app .metric-card span, .forest-app .summary-card span { color: #b9c9b0; }
+.forest-app .measurement-table, .forest-app .posture-measurements table { color: #dce6d2; }
+.forest-app .posture-measurements th, .forest-app .posture-measurements td { border-color: rgba(193,218,137,.18); }
+.forest-app .posture-measurements thead { color: #b9c9b0; }
+.forest-app .history-panel, .forest-app .empty-state, .forest-app .report-controls-card, .forest-app .guide-progress-meter,
+.forest-app .guide-insight-card, .forest-app .guide-keyword-pill, .forest-app .check-item, .forest-app .guide-reminder-row,
+.forest-app .guide-image-item { border-color: rgba(193,218,137,.18); color: #dce6d2; background: #103f2b; }
+.forest-app .history-item, .forest-app .event-item, .forest-app .report-history-item { border-color: rgba(193,218,137,.15); color: #e0e8d4; background: rgba(226,239,205,.055); }
+.forest-app .history-item p, .forest-app .event-item p, .forest-app .history-item span, .forest-app .report-history-item span { color: #bdcbb5; }
+.forest-app .risk-strip, .forest-app .guide-video-card-shell { border-color: rgba(193,218,137,.2); color: #e4ead7; background: #123f2b; }
+.forest-app .risk-strip.warning { background: rgba(224,199,131,.11); }
+.forest-app .risk-strip.critical { background: rgba(230,139,120,.12); }
+.forest-app .guide-image-caption, .forest-app .guide-description-list, .forest-app .guide-source-link, .forest-app .guide-reminder-status { color: #c6d3bb; }
+.forest-app .guide-video-chip, .forest-app .guide-video-caption { color: #edf0df; }
+.forest-app .guide-video-shade { background: linear-gradient(0deg,rgba(2,35,22,.8),transparent 70%); }
+.forest-app .guide-play-button { color: #073b26; background: #b9dc83; }
+.forest-app .guide-progress-fill { background: #b9dc83; }
+.forest-app .check-item:hover, .forest-app .check-item:has(input:checked) { border-color: rgba(193,218,137,.5); background: rgba(193,218,137,.1); }
+.forest-app input, .forest-app select, .forest-app textarea { border-color: rgba(193,218,137,.28); color: #e9eedc; background: #103f2b; }
+.forest-app .modal-backdrop, .forest-app .reminder-popup { background: rgba(0,20,12,.76); }
+.forest-app .modal-card, .forest-app .reminder-popup-card { border-color: var(--line); color: var(--text); background: #0b482e; }
+.forest-app .modal-card p, .forest-app .reminder-popup-body { color: #bdcbb5; }
+.forest-app .connection-banner { border-color: rgba(230,139,120,.38); color: #f4c7b9; background: #482b25; }
+.forest-app .tooltip, .forest-app [role="tooltip"] { color: #edf0df; background: #022f1e; }
+
+/* Reports and guides share the same application frame as live coaching. */
+.forest-app .report-grid { display: grid; grid-template-columns: minmax(0,1.35fr) minmax(300px,.9fr); gap: 16px; align-content: start; }
+.forest-app .report-grid > #report-session-summary,
+.forest-app .report-grid > .report-summary,
+.forest-app .report-grid > .report-controls-card { grid-column: 1 / -1; }
+.forest-app .report-summary { grid-template-columns: repeat(5,minmax(0,1fr)); gap: 12px; }
+.forest-app .report-summary .summary-card { min-height: 112px; padding: 17px 18px; border-left: 2px solid rgba(185,220,131,.72); }
+.forest-app .report-summary .summary-card span { min-height: 2.5em; margin-bottom: 10px; font-size: .76rem; line-height: 1.35; }
+.forest-app .report-summary .summary-card strong { font-family: "Iowan Old Style",Georgia,serif; font-size: clamp(1.55rem,2.1vw,2.2rem); font-weight: 500; }
+.forest-app #report-session-summary { padding: 18px 22px; }
+.forest-app .report-controls-card { padding: 18px 22px; }
+.forest-app .report-controls-card .card-header { margin-bottom: 16px; }
+.forest-app .report-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.forest-app .report-controls .filter-group { display: flex; align-items: center; gap: 13px; min-width: 0; }
+.forest-app .report-controls .filter-label { flex: 0 0 auto; margin: 0; font-size: .75rem; }
+.forest-app .report-controls .toggle-group { display: flex; flex-wrap: wrap; gap: 7px; }
+.forest-app .report-controls .toggle-chip { min-height: 34px; padding-inline: 12px; font-size: .75rem; }
+.forest-app .chart-card { padding: clamp(18px,2.5vw,28px); }
+.forest-app .chart-card canvas { max-height: 390px; }
+.forest-app .report-history-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(230px,1fr)); gap: 12px; }
+.forest-app .report-history-item { border-radius: 5px; }
+
+/* Guide: start with a compact set of cues, then compare examples and actions. */
+.forest-app .guide-grid { grid-template-columns: minmax(0,1.45fr) minmax(300px,.8fr); gap: 16px; align-items: start; }
+.forest-app .guide-grid > .card { padding: clamp(18px,2.5vw,28px); }
+.forest-app .guide-rebuild { gap: 18px; }
+.forest-app .guide-keyword-bar { justify-content: flex-start; gap: 9px; }
+.forest-app .guide-keyword-pill { min-height: 38px; padding: 8px 13px; border-radius: 3px; box-shadow: none; font-size: .77rem; }
+.forest-app .guide-media-row { grid-template-columns: minmax(0,1.12fr) minmax(280px,.88fr); gap: 16px; }
+.forest-app .guide-main-image-card, .forest-app .guide-video-card, .forest-app .guide-description-card { padding: 18px; border-radius: 5px; }
+.forest-app .guide-main-image-card { gap: 17px; }
+.forest-app .guide-image-grid { gap: 12px; }
+.forest-app .guide-image-item { gap: 10px; }
+.forest-app .guide-main-image { width: 100%; height: clamp(190px,20vw,270px); object-fit: cover; }
+.forest-app .guide-image-caption { font-size: .76rem; line-height: 1.5; }
+.forest-app .guide-video-card { display: flex; flex-direction: column; }
+.forest-app .guide-video-card-shell { flex: 1; min-height: 250px; }
+.forest-app .guide-video-preview { min-height: 215px; }
+.forest-app .guide-description-card { display: grid; grid-template-columns: minmax(160px,.65fr) minmax(0,1.35fr); gap: 12px 24px; align-items: start; }
+.forest-app .guide-description-card .section-title { margin: 0; }
+.forest-app .guide-description-list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 20px; margin: 0; padding-left: 18px; }
+.forest-app .language-toggle { flex: 0 0 auto; min-height: 36px; padding: 0 13px; border: 1px solid rgba(193,218,137,.34); border-radius: 999px; color: #dbe7c8; background: rgba(214,232,181,.07); font: inherit; font-size: .75rem; font-weight: 750; cursor: pointer; }
+.forest-app .language-toggle:hover { border-color: #b9dc83; color: #092f1e; background: #b9dc83; }
+.forest-app .topbar-actions, .forest-app .status-cluster { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.forest-app .topbar-actions .btn, .forest-app .status-cluster .btn { min-height: 36px; padding: 0 13px; font-size: .75rem; }
+.forest-app .sidebar-note { display: none; }
+
+@media (max-width: 1200px) {
+  .forest-app .report-summary { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .forest-app .guide-grid { grid-template-columns: minmax(0,1.25fr) minmax(280px,.8fr); }
+}
+@media (max-width: 1050px) {
+  .forest-app .report-grid, .forest-app .guide-grid { grid-template-columns: 1fr; }
+  .forest-app .report-summary { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .forest-app .guide-media-row { grid-template-columns: 1fr; }
+  .forest-app .guide-video-card-shell { min-height: 280px; }
+}
+@media (max-width: 700px) {
+  .forest-app .report-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .forest-app .report-controls { grid-template-columns: 1fr; gap: 15px; }
+  .forest-app .report-controls .filter-group { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .forest-app .guide-image-grid { grid-template-columns: 1fr; }
+  .forest-app .guide-main-image { height: 250px; }
+  .forest-app .guide-description-card { grid-template-columns: 1fr; }
+  .forest-app .guide-description-list { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 768px) {
+  .forest-app .app-shell { grid-template-columns: minmax(0,1fr); }
+  .forest-app .sidebar { padding: 12px 16px; gap: 10px; }
+  .forest-app .brand { margin-bottom: 10px; }
+  .forest-app .brand-copy p, .forest-app .nav-link span { display: none; }
+  .forest-app .nav-links { display: flex; flex-wrap: wrap; gap: 6px; }
+  .forest-app .nav-link { padding: 7px 10px; }
+  .forest-app .sidebar-summary-panel { display: none; }
+  .forest-app .topbar { align-items: flex-start; gap: 14px; }
+  .forest-app .topbar-actions, .forest-app .status-cluster { justify-content: flex-start; }
+}
+
+@media (max-width: 1200px) {
+  .forest-app .workspace-grid { grid-template-columns: minmax(0,1.45fr) minmax(300px,.85fr); }
+  .forest-app .webcam-stage, .forest-app .webcam-grid { min-height: 500px; }
+}
+@media (max-width: 900px) {
+  .forest-app .workspace-grid { grid-template-columns: 1fr; }
+  .forest-app .webcam-stage, .forest-app .webcam-grid { min-height: 480px; }
+}
+@media (max-width: 768px) {
+  .forest-app .sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
+  .forest-app .webcam-stage, .forest-app .webcam-grid { min-height: 420px; }
+  .forest-app .topbar, .forest-app .card { border-radius: 6px; }
+}

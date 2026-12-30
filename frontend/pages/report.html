@@ -1,16 +1,18 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Upright AI 자세 리포트</title>
-  <link rel="stylesheet" href="../css/style.css?v=6">
+  <link rel="stylesheet" href="../css/style.css?v=9">
+  <link rel="stylesheet" href="../css/forest-theme.css?v=4">
+  <link rel="stylesheet" href="../css/report-guide.css?v=1">
 </head>
-<body>
+<body class="forest-app">
   <div class="app-shell">
     <aside class="sidebar">
       <div>
-        <div class="brand">
+        <a class="brand brand-home-link" href="../index.html" aria-label="Upright AI home">
           <div class="brand-mark" aria-hidden="true">
             <svg class="brand-mark-svg" viewBox="0 0 64 64" role="img">
               <defs>
@@ -30,7 +32,7 @@
             <h1>Upright AI</h1>
             <p>실시간 자세 교정 모니터링</p>
           </div>
-        </div>
+        </a>
         <nav class="nav-links">
           <a class="nav-link" href="dashboard.html">대시보드<span>실시간 자세 분석 화면</span></a>
           <a class="nav-link active" href="report.html">리포트<span>점수 추이와 지표 분석</span></a>
@@ -55,9 +57,6 @@
           </div>
         </div>
       </div>
-      <div class="sidebar-note">
-        <p>시간대별 자세 점수와 상체 정렬 지표를 분석해 개선 추세를 확인할 수 있습니다.</p>
-      </div>
     </aside>
 
     <main class="main-content">
@@ -65,6 +64,10 @@
         <div class="title-block">
           <h2>자세 분석 리포트</h2>
           <p>목 각도, 어깨 균형, 상체 기울기 변화를 시계열로 확인합니다.</p>
+        </div>
+        <div class="topbar-actions">
+          <button class="language-toggle" type="button" aria-label="Switch language to Korean">한국어</button>
+          <a class="btn btn-secondary" href="dashboard.html">실시간 대시보드</a>
         </div>
       </header>
 
@@ -164,6 +167,7 @@
   <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="../js/api.js"></script>
+  <script src="../js/i18n.js?v=5"></script>
   <script src="../js/main.js?v=6"></script>
 </body>
 </html>
