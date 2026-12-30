@@ -19,7 +19,7 @@ def evaluate(paths):
             for t, _, frame in frames:
                 result = detect_pose(model, frame, round(t*1000))
                 for version, module, smoother in zip(("before", "after"), (previous, posture), smoothers):
-                    kwargs = {"timestamp": t} if version == "after" else {}
+                    kwargs = {"timestamp": t}
                     data = module.analyze_landmarks(frame, result, smoother, **kwargs)
                     output.append(dict(clip=path.name, expected=expected, version=version,
                                        time=t, view=data["view_mode"], valid=data["measurement_ok"],
@@ -35,6 +35,8 @@ def evaluate(paths):
             rows = [r for r in output if r["clip"] == path.name and r["version"] == version]
             changes = sum(a["grade"] != b["grade"] for a,b in zip(rows,rows[1:]) if a["valid"] and b["valid"])
             summary.append(dict(clip=path.name, expected=expected, version=version, frames=len(rows),
+                                views=dict(Counter(r["view"] for r in rows)),
+                                switches=sum(a["view"] != b["view"] for a,b in zip(rows,rows[1:])),
                                 correct=sum(r["view"] == expected for r in rows),
                                 upper=sum(r["mode"] == "upper_body" for r in rows),
                                 valid=sum(r["valid"] for r in rows), changes=changes,
@@ -44,5 +46,5 @@ def evaluate(paths):
 
 
 if __name__ == "__main__":
-    evaluate([(CACHE / f"hum{i}.mp4", mode) for i,mode in [(7,"front"),(8,"front"),(13,"side"),(76,"side"),(16,"front"),(86,"side")]
+    evaluate([(CACHE / f"hum{i}.mp4", mode) for i,mode in [(7,"front"),(8,"front"),(13,"side"),(76,"side"),(16,"front"),(86,"side"),(21,"side"),(87,"side"),(88,"side"),(101,"side")]
               if (CACHE / f"hum{i}.mp4").exists()])

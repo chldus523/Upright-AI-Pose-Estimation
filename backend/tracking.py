@@ -1,5 +1,7 @@
 import math
 
+from experiments.pose_features import axis_angle, head_pose
+
 MESSAGES = {
     "head_down": "고개를 숙이고 있어요. 고개를 들면 자세 측정을 재개합니다.",
     "head_left": "고개를 왼쪽으로 돌렸어요. 몸통과 같은 방향을 바라봐 주세요.",
@@ -8,27 +10,58 @@ MESSAGES = {
     "ear": "귀가 보이도록 위치를 조정해주세요.",
     "shoulder": "어깨가 화면 안에 들어오도록 해주세요.",
     "hip": "골반까지 보이도록 카메라를 조금 멀리 두세요.",
-    "orientation": "정면이나 측면을 향해주세요.",
+    "orientation": "양쪽 어깨가 보이도록 몸의 방향을 맞춰주세요.",
     "geometry": "머리와 몸통이 보이도록 자세를 잠시 유지해주세요.",
 }
 
 
-def shoulder_angle(world, indexes):
-    ids = [indexes[k] for k in ("left_shoulder", "right_shoulder")]
-    if not world or len(world) <= max(ids):
-        return None
-    left, right = (world[i] for i in ids)
-    try:
-        dx, dz = abs(left.x - right.x), abs(left.z - right.z)
-    except (AttributeError, TypeError):
-        return None
-    if not math.isfinite(dx + dz) or dx + dz < 1e-6:
-        return None
-    return math.degrees(math.atan2(dz, dx))
+FRONT_LIMIT = 20.0
+SIDE_LIMIT = 60.0
+VIEW_MARGIN = 3.0
+
+
+def estimate_view(world, indexes, points, width, threshold, previous=None):
+    """Use torso geometry only, so moving the head cannot rotate the body."""
+    left, right = points["left_shoulder"], points["right_shoulder"]
+    visible = [p.visibility >= threshold for p in (left, right)]
+    if not any(visible):
+        return None, 0.0, None
+    angle = axis_angle(world, indexes, "shoulder")
+    projected = None
+    if all(visible):
+        # Image-space z uses approximately the same units as normalized x.
+        dx, dz = abs(left.x - right.x), abs(left.z - right.z) * width
+        if dx + dz > 1:
+            projected = math.degrees(math.atan2(dz, dx))
+    if angle is None:
+        angle = projected
+    occluded = False
+    if not all(visible):
+        far = "right" if visible[0] else "left"
+        near = "left" if visible[0] else "right"
+        occluded = (points[f"{far}_ear"].visibility < threshold
+                    and points[f"{near}_ear"].visibility >= threshold)
+    if angle is None:
+        return ("side", 0.55, None) if occluded else (None, 0.0, None)
+    front = FRONT_LIMIT + (VIEW_MARGIN if previous == "front" else -VIEW_MARGIN if previous == "oblique" else 0)
+    side = SIDE_LIMIT + (-VIEW_MARGIN if previous == "side" else VIEW_MARGIN if previous == "oblique" else 0)
+    if angle <= front:
+        return "front", 1 - angle / (2 * front), angle
+    if angle >= side:
+        return "side", 0.5 + 0.5 * (angle - side) / (90 - side), angle
+    # A near-profile shoulder estimate needs a second cue to count as side.
+    if angle >= side - 10:
+        hips_visible = all(points[f"{s}_hip"].visibility >= threshold for s in ("left", "right"))
+        hip = axis_angle(world, indexes, "hip") if hips_visible else None
+        if occluded or (projected is not None and projected >= 65) or (hip is not None and hip >= 60):
+            return "side", 0.5, angle
+    confidence = 0.5 + min(angle - front, side - angle) / (side - front)
+    return "oblique", confidence, angle
 
 
 class Tracking:
     def __init__(self):
+        self.uncertain_since = None
         self.head = "unknown"
         self.view = self.pending = None
         self.count = 0
@@ -37,7 +70,14 @@ class Tracking:
     def clear_grade(self):
         self.grade = self.candidate = self.key = None
 
-    def direction(self, candidate):
+    def direction(self, candidate, now=0.0):
+        if candidate is None:
+            if self.uncertain_since is None:
+                self.uncertain_since = now
+            elif now - self.uncertain_since >= 1.0:
+                self.view = None
+        else:
+            self.uncertain_since = None
         if candidate is None or candidate == self.view:
             self.pending, self.count = None, 0
         elif self.view is None:
@@ -59,39 +99,3 @@ class Tracking:
         elif now - self.since >= (1 if grade > self.grade else 1.5):
             self.grade, self.candidate = grade, None
         return self.grade
-
-
-def head_pose(world, indexes, visible, previous="unknown"):
-    """Estimate downward pitch and wearer-relative yaw in MediaPipe world space."""
-    names = ("left_ear", "right_ear", "nose", "left_shoulder", "right_shoulder")
-    unknown = ("unknown", None, None)
-    if not world or len(world) <= max(indexes[n] for n in names):
-        return unknown
-    if "nose" not in visible or not any(n in visible for n in names[:2]):
-        return unknown
-    left, right, nose, sl, sr = (world[indexes[n]] for n in names)
-    try:
-        if not all(math.isfinite(v) for p in (left, right, nose, sl, sr) for v in (p.x, p.y, p.z)):
-            return unknown
-    except (AttributeError, TypeError):
-        return unknown
-    dx, dz = left.x - right.x, left.z - right.z
-    sx, sz = sl.x - sr.x, sl.z - sr.z
-    nx = nose.x - (left.x + right.x) / 2
-    ny = nose.y - (left.y + right.y) / 2
-    nz = nose.z - (left.z + right.z) / 2
-    if math.hypot(dx, dz) < .04 or math.hypot(sx, sz) < .1 or math.hypot(nx, ny, nz) < .03:
-        return unknown
-    pitch = math.degrees(math.atan2(ny, math.hypot(nx, nz)))
-    yaw = math.degrees(math.atan2(sx*dz - sz*dx, sx*dx + sz*dz))
-    if abs(yaw) > 110:
-        return unknown
-    # Hysteresis prevents repeated resets near an entry threshold.
-    turn = "left" if yaw > 0 else "right"
-    if abs(yaw) >= (23 if previous == turn else 32):
-        state = turn
-    elif pitch >= (18 if previous == "down" else 26):
-        state = "down"
-    else:
-        state = "neutral"
-    return state, round(pitch, 2), round(yaw, 2)

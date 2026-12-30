@@ -7,6 +7,8 @@ import time
 from pathlib import Path
 from urllib.request import urlretrieve
 
+from experiments.fhp import csv_fields
+
 import cv2
 import numpy as np
 
@@ -120,6 +122,7 @@ def run(name, path, samples):
                        infer_ms=(mid-start)*1000, total_ms=(end-start)*1000)
             for key in ("head_direction", "head_pitch_deg", "head_yaw_deg", "measurement_reason", "view_angle_deg", "has_pose", "measurement_ok", "view_mode", "fhp_grade", "neck_angle_deg"):
                 row[key] = data[key]
+            row.update(csv_fields(data))
             for joint in JOINTS:
                 point = result.pose_landmarks[0][POSE_LANDMARKS[joint]] if result.pose_landmarks else None
                 visible = point and (point.visibility or 0) >= VISIBILITY_THRESHOLD
@@ -151,6 +154,7 @@ def summarize(rows):
                 mean_ms=round(float(np.mean(times)), 3), p95_ms=round(float(np.percentile(times, 95)), 3),
                 fps=round(1000/float(np.mean(times)), 1),
                 median_motion_px=round(float(np.median(shifts)), 3) if shifts else None,
+                oblique_frames=sum(r.get("view_mode") == "oblique" for r in valid),
                 side_frames=len(side), side_cva_sd=round(float(np.std(side)), 3) if len(side)>1 else None,
                 grade_counts=[sum(r["fhp_grade"] == g for r in valid) for g in range(4)],
                 changes=changes, pairs=pairs)

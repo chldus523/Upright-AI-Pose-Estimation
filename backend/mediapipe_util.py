@@ -226,7 +226,7 @@ def draw_overlay(image, metrics: Optional["PostureMetrics"], requested_mode: str
     draw_upper_body(image, metrics)
     status_color = (0, 180, 0) if metrics.classification == "Good" else (0, 190, 255) if metrics.classification == "Warning" else (0, 0, 255)
     overlay_lines = (
-        f"Status: {metrics.classification}",
+        f"{metrics.view_mode.upper()} | Status: {metrics.classification}",
         f"Score: {metrics.total_score}",
     )
     draw_texts(

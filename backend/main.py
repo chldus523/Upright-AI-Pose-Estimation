@@ -21,7 +21,7 @@ import cv2
 from posture import MetricSmoother, compute_metrics
 
 LOG_EVERY_N_FRAMES = 60
-MODE_CYCLE = ("auto", "front", "side")
+MODE_CYCLE = ("auto", "front", "oblique", "side")
 LOGGER = logging.getLogger("upright.main")
 
 
@@ -40,7 +40,7 @@ def parse_args():
         type=str,
         choices=MODE_CYCLE,
         default="auto",
-        help="자세 평가 모드: auto, front, side",
+        help="자세 평가 모드: auto, front, oblique, side",
     )
     return parser.parse_args()
 

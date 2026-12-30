@@ -755,7 +755,7 @@
     ];
     return deviations.reduce(function (largest, deviation) {
       // Front-view ear angles also change when the head moves sideways.
-      if (deviation.target === "neck" && data.view_mode === "front" && data.fhp_grade === 0) {
+      if (deviation.target === "neck" && data.view_mode !== "side" && data.fhp_grade === 0) {
         return largest;
       }
       if (deviation.target === "shoulder" && (data.shoulder_measurement_ok === false || data.shoulder_tilt === null)) {
@@ -900,6 +900,10 @@
     if (!readBaseline(saved) || !saved.reference) return null;
     var ref = saved.reference;
     if (mode === "front" && Number.isFinite(ref.z) && Math.abs(ref.z) <= 5) return { z: ref.z };
+    if (mode === "oblique" && Number.isFinite(ref.z) && Math.abs(ref.z) <= 5 &&
+        Number.isFinite(ref.angle) && ref.angle >= 0 && ref.angle <= 90) {
+      return { z: ref.z, angle: ref.angle };
+    }
     if (mode === "side" && Number.isFinite(ref.angle) && ref.angle >= 0 && ref.angle <= 90 &&
         (ref.ratio === null || (Number.isFinite(ref.ratio) && ref.ratio >= 0 && ref.ratio <= 5))) {
       return { angle: ref.angle, ratio: ref.ratio };
@@ -910,7 +914,7 @@
   function sendBaselines() {
     if (!analysisSocket || analysisSocket.readyState !== WebSocket.OPEN) return;
     var profiles = {};
-    ["front", "side"].forEach(function (mode) {
+    ["front", "oblique", "side"].forEach(function (mode) {
       var ref = referenceFor(mode);
       if (ref) profiles[mode] = ref;
     });
@@ -928,17 +932,17 @@
 
   function updateCalibration(data, now) {
     var mode = data.view_mode;
-    var viewName = mode === "side" ? "측면" : "정면";
+    var viewName = { front: "정면", oblique: "사선", side: "측면" }[mode];
     if (!calibration) {
       $("#baseline-status").text(data.calibrated ? viewName + " 개인 기준 적용 중" :
-        "기본 기준 적용 중 · 바른 자세에서 개인 기준을 설정할 수 있습니다.");
+        viewName + " 기본 기준 적용 중 · 바른 자세에서 개인 기준을 설정할 수 있습니다.");
       return;
     }
     var partial = data.measurement_mode === "upper_body";
     var angleOnly = partial && mode === "side";
-    var value = mode === "front" ? data.head_forward_z : data.forward_ratio;
+    var value = mode === "side" ? data.forward_ratio : data.head_forward_z;
     if (!Number.isFinite(data.neck_angle) || (!partial && !Number.isFinite(data.body_tilt)) ||
-        (!angleOnly && !Number.isFinite(value)) || (mode !== "front" && mode !== "side") ||
+        (!angleOnly && !Number.isFinite(value)) || (mode !== "front" && mode !== "oblique" && mode !== "side") ||
         Math.abs(value) > 5 || (mode === "side" && value < 0)) {
       calibration = { samples: [] };
       $("#baseline-status").text("귀와 어깨가 보이도록 카메라를 맞춰주세요.");
@@ -964,12 +968,13 @@
     var profile = buildBaselineProfile(calibration.samples);
     var values = calibration.samples.map(function (sample) { return sample[3]; });
     var spread = angleOnly ? 0 : Math.max.apply(null, values) - Math.min.apply(null, values);
-    if (!profile || spread > (mode === "front" ? 0.04 : 0.08)) {
+    if (!profile || spread > (mode === "side" ? 0.08 : 0.04)) {
       calibration = { samples: [] };
       $("#baseline-status").text("움직임이 감지되어 기준 자세를 다시 측정합니다.");
       return;
     }
     profile.reference = mode === "front" ? { z: median(values) }
+      : mode === "oblique" ? { z: median(values), angle: profile.angles[0] }
       : { angle: profile.angles[0], ratio: angleOnly ? null : median(values) };
     personalBaseline[mode] = profile;
     writeStorage("upright-ai-baseline", personalBaseline);

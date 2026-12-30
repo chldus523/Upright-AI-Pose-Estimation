@@ -48,8 +48,9 @@ class TrunkTests(unittest.TestCase):
         rotated = world(-0.25)
         rotated[POSE_LANDMARKS["left_shoulder"]].z = 0.2
         ambiguous = self.run_pose(rotated)
-        self.assertEqual(ambiguous["measurement_reason"], "orientation")
-        self.assertIsNone(ambiguous["correction_target"])
+        self.assertEqual(ambiguous["view_mode"], "oblique")
+        self.assertIsNone(ambiguous["trunk_label"])
+        self.assertTrue(ambiguous["measurement_ok"])
         for points in (None, [], world(float("nan"))):
             result = self.run_pose(points)
             self.assertIsNone(result["trunk_label"])

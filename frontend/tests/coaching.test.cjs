@@ -177,3 +177,18 @@ test('head rotation preserves direction and pauses scoring', () => {
   assert.equal(data.head_pitch_deg, 0);
   assert.equal(data.total_score, null);
 });
+
+test('oblique calibration sends depth and angle without overwriting front', () => {
+  const { coach, saved } = makeCoach();
+  coach.startCalibration();
+  for (let t = 0; t <= 5000; t += 500) {
+    coach.updateCalibration({ ...stable, view_mode: 'oblique', head_forward_z: -0.17 }, t);
+  }
+  const profiles = JSON.parse(saved.get('upright-ai-baseline'));
+  assert.deepEqual(profiles.front, [54, 1, 2]);
+  assert.deepEqual(profiles.oblique.reference, { z: -0.17, angle: 54 });
+  coach.WebSocket = { OPEN: 1 };
+  const messages = [];
+  coach.reconnect({ readyState: 1, send: text => messages.push(JSON.parse(text)) });
+  assert.deepEqual(messages[0].profiles.oblique, profiles.oblique.reference);
+});

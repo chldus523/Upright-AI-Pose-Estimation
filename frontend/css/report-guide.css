@@ -1,0 +1,152 @@
+/* Dedicated layouts for the report and guide inside the shared forest app shell. */
+.forest-app .report-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(320px, .9fr);
+  gap: 18px;
+  align-items: start;
+}
+.forest-app .report-grid > #report-session-summary,
+.forest-app .report-grid > .report-summary,
+.forest-app .report-grid > .report-controls-card {
+  grid-column: 1 / -1;
+}
+.forest-app .report-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+.forest-app .report-summary .summary-card {
+  min-height: 118px;
+  padding: 18px;
+  border: 1px solid rgba(193, 218, 137, .24);
+  border-left: 3px solid #b9dc83;
+  border-radius: 6px;
+  background: linear-gradient(145deg, #104b30, #0a3e28);
+  box-shadow: 0 14px 34px rgba(0, 18, 10, .12);
+}
+.forest-app .report-summary .summary-card span {
+  min-height: 2.5em;
+  margin-bottom: 12px;
+  color: #bdcbb5;
+  font-size: .76rem;
+  line-height: 1.35;
+}
+.forest-app .report-summary .summary-card strong {
+  color: #d3e8a7;
+  font-family: "Iowan Old Style", Georgia, serif;
+  font-size: clamp(1.55rem, 2vw, 2.15rem);
+  font-weight: 500;
+}
+.forest-app .report-controls-card { padding: 20px 22px; }
+.forest-app .report-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+.forest-app .report-controls .filter-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.forest-app .report-controls .filter-label { margin: 0; font-size: .76rem; }
+.forest-app .report-controls .toggle-group { display: flex; flex-wrap: wrap; gap: 7px; }
+.forest-app .report-controls .toggle-chip { min-height: 34px; padding: 0 12px; font-size: .75rem; }
+.forest-app .chart-card { min-height: 440px; padding: 24px; }
+.forest-app .chart-card canvas { max-height: 390px; }
+.forest-app .report-grid > .card:last-child { min-height: 440px; padding: 24px; }
+.forest-app .report-history-list { display: grid; grid-template-columns: 1fr; gap: 10px; }
+
+.forest-app .guide-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(320px, .82fr);
+  gap: 18px;
+  align-items: start;
+}
+.forest-app .guide-grid > .card { min-width: 0; padding: 22px; }
+.forest-app .guide-rebuild { gap: 18px; }
+.forest-app .guide-keyword-bar { justify-content: flex-start; gap: 8px; }
+.forest-app .guide-keyword-pill {
+  min-height: 37px;
+  padding: 8px 12px;
+  border: 1px solid rgba(193, 218, 137, .22);
+  border-radius: 4px;
+  color: #d8e8ba;
+  background: rgba(193, 218, 137, .07);
+  box-shadow: none;
+  font-size: .75rem;
+}
+.forest-app .guide-media-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(250px, .9fr);
+  gap: 14px;
+}
+.forest-app .guide-main-image-card,
+.forest-app .guide-video-card,
+.forest-app .guide-description-card {
+  min-width: 0;
+  padding: 17px;
+  border: 1px solid rgba(193, 218, 137, .19);
+  border-radius: 5px;
+  background: #0b482e;
+  box-shadow: none;
+}
+.forest-app .guide-image-grid { gap: 10px; }
+.forest-app .guide-main-image { width: 100%; height: clamp(190px, 19vw, 260px); object-fit: cover; }
+.forest-app .guide-image-caption { font-size: .74rem; line-height: 1.5; }
+.forest-app .guide-video-card { display: flex; flex-direction: column; }
+.forest-app .guide-video-card-shell { flex: 1; min-height: 250px; }
+.forest-app .guide-description-card {
+  display: grid;
+  grid-template-columns: minmax(140px, .65fr) minmax(0, 1.35fr);
+  gap: 12px 18px;
+  align-items: start;
+}
+.forest-app .guide-description-card .section-title { margin: 0; }
+.forest-app .guide-description-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+  margin: 0;
+  padding-left: 18px;
+}
+.forest-app .guide-source-link { grid-column: 2; }
+.forest-app .guide-grid > .card:last-child {
+  position: sticky;
+  top: 18px;
+  padding: 22px;
+  border-top: 2px solid #b9dc83;
+}
+.forest-app .guide-grid > .card:last-child .card-header { align-items: flex-start; gap: 12px; }
+.forest-app .guide-grid > .card:last-child .checklist-grid { grid-template-columns: 1fr; gap: 10px; }
+.forest-app .guide-grid > .card:last-child .check-item { min-height: 56px; padding: 13px 14px; }
+.forest-app .guide-grid > .card:last-child .guide-insight-card { margin-top: 14px; }
+.forest-app .topbar-actions,
+.forest-app .status-cluster { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+
+@media (max-width: 1180px) {
+  .forest-app .report-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .forest-app .report-grid { grid-template-columns: minmax(0, 1.2fr) minmax(280px, .85fr); }
+  .forest-app .guide-grid { grid-template-columns: minmax(0, 1.2fr) minmax(280px, .85fr); }
+  .forest-app .guide-media-row { grid-template-columns: 1fr; }
+}
+@media (max-width: 900px) {
+  .forest-app .report-grid,
+  .forest-app .guide-grid { grid-template-columns: 1fr; }
+  .forest-app .guide-grid > .card:last-child { position: static; }
+  .forest-app .guide-media-row { grid-template-columns: minmax(0, 1.1fr) minmax(250px, .9fr); }
+}
+@media (max-width: 700px) {
+  .forest-app .report-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .forest-app .report-controls { grid-template-columns: 1fr; gap: 14px; }
+  .forest-app .report-controls .filter-group { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .forest-app .chart-card,
+  .forest-app .report-grid > .card:last-child,
+  .forest-app .guide-grid > .card { padding: 17px; }
+  .forest-app .guide-media-row,
+  .forest-app .guide-image-grid { grid-template-columns: 1fr; }
+  .forest-app .guide-main-image { height: 245px; }
+  .forest-app .guide-description-card { grid-template-columns: 1fr; }
+  .forest-app .guide-description-list { grid-template-columns: 1fr; }
+  .forest-app .guide-source-link { grid-column: 1; }
+}

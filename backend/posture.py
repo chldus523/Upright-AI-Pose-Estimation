@@ -2,7 +2,7 @@ import math
 import os
 import threading
 import time
-from tracking import Tracking, MESSAGES, shoulder_angle, head_pose
+from tracking import Tracking, MESSAGES, estimate_view, head_pose, FRONT_LIMIT, SIDE_LIMIT
 from dataclasses import dataclass
 from collections import deque
 from functools import lru_cache
@@ -14,6 +14,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 os.environ.setdefault("MPLCONFIGDIR", str(PROJECT_ROOT / ".cache" / "matplotlib"))
 
 from experiments.trunk import classify_trunk
+from experiments.fhp import extract as extract_fhp
 from angle import distance, line_tilt_degrees
 from mediapipe.tasks.python import vision
 
@@ -56,7 +57,6 @@ SHOULDER_NORMAL_THRESHOLD = 4.0
 SHOULDER_WARNING_THRESHOLD = 7.0
 TRUNK_NORMAL_THRESHOLD = 5.5
 TRUNK_WARNING_THRESHOLD = 10.0
-SIDE_VIEW_SCORE_MARGIN = 1.5
 TRACKING_SCORE_STEP = 8
 TRACKING_SCORE_FHP_BONUS = 12
 TOTAL_SCORE_WEIGHTS = {"neck": 0.4, "shoulder": 0.3, "trunk": 0.3}
@@ -293,31 +293,6 @@ def pick_reference_side(points: Dict[str, Point]) -> Optional[str]:
         if min(confidence) >= VISIBILITY_THRESHOLD and joints[0].y < joints[1].y < joints[2].y:
             candidates[side] = (min(confidence), sum(confidence))
     return max(candidates, key=candidates.get, default=None)
-
-
-def detect_view_mode(points: Dict[str, Point], reference_side: Optional[str]) -> Tuple[str, float]:
-    if reference_side is None:
-        return "front", 0.5
-
-    left = (
-        points["left_ear"].visibility,
-        points["left_shoulder"].visibility,
-        points["left_hip"].visibility,
-    )
-    right = (
-        points["right_ear"].visibility,
-        points["right_shoulder"].visibility,
-        points["right_hip"].visibility,
-    )
-    side_score = abs(sum(left) - sum(right))
-    opposite_ear = right[0] if reference_side == "left" else left[0]
-    opposite_ear_hidden = opposite_ear < VISIBILITY_THRESHOLD
-    if side_score >= SIDE_VIEW_SCORE_MARGIN and opposite_ear_hidden:
-        return "side", min(1.0, side_score / 3.0)
-    frontal_score = sum(map(min, left, right))
-    if frontal_score >= 2.0:
-        return "front", min(1.0, frontal_score / 3.0)
-    return ("side", min(1.0, side_score / 3.0)) if side_score > frontal_score else ("front", min(1.0, frontal_score / 3.0))
 
 
 def safe_ratio(numerator: float, denominator: float) -> float:
@@ -753,7 +728,7 @@ def parse_baselines(profiles):
     """Keep only finite, view-specific references for one WebSocket connection."""
     if not isinstance(profiles, dict):
         raise ValueError("invalid_baselines")
-    limits = {"front": {"z": (-5, 5)}, "side": {"angle": (0, 90), "ratio": (0, 5)}}
+    limits = {"front": {"z": (-5, 5)}, "oblique": {"z": (-5, 5), "angle": (0, 90)}, "side": {"angle": (0, 90), "ratio": (0, 5)}}
     parsed = {}
     for view, profile in profiles.items():
         if view not in limits or not isinstance(profile, dict):
@@ -812,27 +787,29 @@ def compute_metrics(
         if smoother.last_timestamp is not None and not 0 <= now - smoother.last_timestamp <= 1:
             smoother.reset()
         smoother.last_timestamp = now
-    yaw = shoulder_angle(world_landmarks, landmark_indexes)
-    if yaw is None:
-        auto_view_mode, mode_confidence = detect_view_mode(points, reference_side)
-    else:
-        auto_view_mode = "front" if yaw <= 30 else "side" if yaw >= 60 else None
-        mode_confidence = min(1.0, abs(yaw - 45) / 45)
+    candidate, mode_confidence, yaw = estimate_view(
+        world_landmarks, landmark_indexes, points, frame_width, VISIBILITY_THRESHOLD,
+        smoother.tracking.view if smoother and preferred_mode == "auto" else None,
+    )
     if preferred_mode == "auto":
-        if smoother:
-            auto_view_mode = smoother.tracking.direction(auto_view_mode)
-        view_mode = auto_view_mode or "unknown"
+        resolved = smoother.tracking.direction(candidate, now) if smoother else candidate
+        view_mode = resolved or "unknown"
+        if candidate != resolved:
+            mode_confidence = 0.0
     else:
         view_mode = preferred_mode
     mode_source = "auto" if preferred_mode == "auto" else "manual"
     face_center = build_face_center(points)
+    uses_depth = view_mode in ("front", "oblique")
+    required_pairs = 1 if view_mode == "oblique" else 2
     frontal_visibility_ok = (
-        len(pairs) == 2 and face_center is not None
+        len(pairs) >= required_pairs and (view_mode == "oblique" or face_center is not None)
+        and all(points[f"{side}_shoulder"].visibility >= VISIBILITY_THRESHOLD for side in sides)
         and points["nose"].visibility >= VISIBILITY_THRESHOLD
         and points["left_shoulder"].x != points["right_shoulder"].x
     )
     side_visibility_ok = reference_side in pairs
-    required_sides = sides if view_mode == "front" else (reference_side,) if reference_side else ()
+    required_sides = sides if uses_depth else (reference_side,) if reference_side else ()
     torso_visible = bool(required_sides) and all(
         points[f"{side}_hip"].visibility >= VISIBILITY_THRESHOLD for side in required_sides
     )
@@ -840,7 +817,7 @@ def compute_metrics(
         points[f"{side}_shoulder"].y < points[f"{side}_hip"].y for side in required_sides
     )
     visibility_ok = geometry_ok and (
-        frontal_visibility_ok if view_mode == "front" else view_mode == "side" and side_visibility_ok
+        frontal_visibility_ok if uses_depth else view_mode == "side" and side_visibility_ok
     )
 
     shoulder_mid = midpoint(points["left_shoulder"], points["right_shoulder"])
@@ -864,7 +841,7 @@ def compute_metrics(
     asymmetry_deg = max(shoulder_tilt_deg, ear_tilt_deg, mouth_tilt_deg, arm_balance_deg)
     asymmetry_detected = asymmetry_deg >= SHOULDER_WARNING_THRESHOLD
 
-    if view_mode == "front":
+    if uses_depth:
         shoulder_width = distance(points["left_shoulder"], points["right_shoulder"])
         upper_body_tilt_deg = symmetric_angle(vertical_deviation_degrees(hip_mid, shoulder_mid))
         cva_candidates = []
@@ -873,7 +850,7 @@ def compute_metrics(
         for side in ("left", "right"):
             ear_point = points[f"{side}_ear"]
             shoulder_point = points[f"{side}_shoulder"]
-            if ear_point.visibility < VISIBILITY_THRESHOLD or shoulder_point.visibility < VISIBILITY_THRESHOLD:
+            if side not in pairs:
                 continue
             current_distance = distance(ear_point, shoulder_point)
             distance_candidates.append(current_distance)
@@ -966,10 +943,10 @@ def compute_metrics(
     if not measurement_ok:
         reason = "orientation" if view_mode == "unknown" else "geometry"
         if view_mode != "unknown":
-            sides = ["left", "right"]
             for joint in ("ear", "shoulder"):
-                sides = [side for side in sides if points[f"{side}_{joint}"].visibility >= VISIBILITY_THRESHOLD]
-                if len(sides) < (2 if view_mode == "front" else 1):
+                count = sum(points[f"{side}_{joint}"].visibility >= VISIBILITY_THRESHOLD for side in sides)
+                needed = 2 if uses_depth and joint == "shoulder" else required_pairs
+                if count < needed:
                     reason = joint
                     break
     if direction in ("left", "right", "down") and reason not in ("shoulder", "orientation"):
@@ -1024,6 +1001,15 @@ def compute_metrics(
             depth -= baseline["z"]
         fhp_grade = compute_fhp_grade_front(depth)
         neck_score = score_head_forward_z_smooth(depth)
+        if view_mode == "oblique":
+            angle = neck_angle_deg
+            if baseline:
+                angle = NECK_GRADE0_DEG + 8.0 + (angle - baseline["angle"])
+            # Keep a contribution from both signals even during a pending switch.
+            weight = 0.5 if yaw is None else min(0.8, max(0.2, (yaw - FRONT_LIMIT) / (SIDE_LIMIT - FRONT_LIMIT)))
+            angle_grade = compute_fhp_grade_side(angle, None)
+            fhp_grade = math.floor((1 - weight) * fhp_grade + weight * angle_grade + 0.5)
+            neck_score = clamp_score((1 - weight) * neck_score + weight * score_cva_smooth(angle))
 
     if measurement_ok:
         if smoother:
@@ -1133,7 +1119,7 @@ def analyze_posture(frame, *, smoother: Optional[MetricSmoother] = None) -> dict
     return analyze_landmarks(frame, results, smoother)
 
 
-def analyze_landmarks(frame, results, smoother, baselines=None, timestamp=None):
+def analyze_landmarks(frame, results, smoother, baselines=None, timestamp=None, *, audit=False):
     pose_landmarks = results.pose_landmarks[0] if results.pose_landmarks else None
     worlds = getattr(results, "pose_world_landmarks", None)
     metrics = compute_metrics(
@@ -1147,6 +1133,10 @@ def analyze_landmarks(frame, results, smoother, baselines=None, timestamp=None):
         timestamp=timestamp,
     )
     data = build_api_result(metrics)
+    data["fhp_features"] = extract_fhp(
+        metrics, pose_landmarks, worlds[0] if worlds else None, POSE_LANDMARKS,
+        frame.shape[1], frame.shape[0], VISIBILITY_THRESHOLD, (baselines or {}).get(data["view_mode"]), audit=audit,
+    )
     data["calibrated"] = data["measurement_ok"] and data["view_mode"] in (baselines or {})
     return data
 

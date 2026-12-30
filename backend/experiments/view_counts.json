@@ -1,0 +1,41 @@
+{
+  "real": {
+    "side": {
+      "clips": 2,
+      "frames": 60,
+      "usable": 60
+    },
+    "oblique": {
+      "clips": 7,
+      "frames": 210,
+      "usable": 210
+    },
+    "uncertain": {
+      "clips": 14,
+      "frames": 376,
+      "usable": 199
+    },
+    "front": {
+      "clips": 33,
+      "frames": 971,
+      "usable": 918
+    }
+  },
+  "synthetic": {
+    "front": {
+      "train": 3714,
+      "validation": 540,
+      "test": 540
+    },
+    "oblique": {
+      "train": 3714,
+      "validation": 540,
+      "test": 540
+    },
+    "side": {
+      "train": 3714,
+      "validation": 540,
+      "test": 540
+    }
+  }
+}
